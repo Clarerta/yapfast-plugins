@@ -31,6 +31,8 @@ mod motion;
 mod notify;
 #[cfg(feature = "desktop")]
 mod paste;
+#[cfg(all(windows, feature = "desktop"))]
+mod plugins_update;
 #[cfg(feature = "desktop")]
 mod protocol;
 
@@ -73,6 +75,12 @@ fn fix_mmap_threshold() {
 
 fn main() -> Result<()> {
     fix_mmap_threshold();
+    // The update helper swaps the executable and starts the new version; it
+    // starts no window, runtime or TLS of its own.
+    #[cfg(all(windows, feature = "desktop"))]
+    if std::env::args().nth(1).as_deref() == Some(plugins_update::HELPER_ARGUMENT) {
+        return plugins_update::helper();
+    }
     // A stream worker starts nothing else: no UI, runtime or TLS.
     #[cfg(feature = "discord")]
     if std::env::args().nth(1).as_deref() == Some(yapfast_core::stream_worker::ARGUMENT) {
@@ -436,6 +444,12 @@ fn launch(
     yapfast_core::keep_discord_files(&root);
     let runtime = std::sync::Arc::new(runtime);
     let shell = desktop::Shell::new(runtime.clone(), preview, instance);
+    // Release builds check this fork's GitHub releases in the background and
+    // offer a newer version without holding up the window.
+    #[cfg(all(windows, feature = "desktop"))]
+    if !preview && !start.background {
+        plugins_update::spawn(runtime.clone(), start.restart_arguments());
+    }
     let ran = yapfast_iced::run(
         runtime,
         root,
