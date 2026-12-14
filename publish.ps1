@@ -22,6 +22,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
+$repo = 'Clarerta/yapfast-plugins'
 Set-Location $root
 
 function Stop-Publish([string]$Message) {
@@ -134,6 +135,7 @@ if (-not $Notes) {
     $Notes = "Yapfast $Version (plugins build), based on upstream v$base."
 }
 & $gh release create $tag $asset (Join-Path $dist 'SHA256SUMS.txt') `
+    --repo $repo `
     --title "Yapfast $Version (plugins)" `
     --notes $Notes
 if ($LASTEXITCODE -ne 0) {
