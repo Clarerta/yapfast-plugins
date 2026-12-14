@@ -115,7 +115,7 @@ $tag = "v$Version"
 if (& git rev-parse -q --verify "refs/tags/$tag") {
     Stop-Publish "tag $tag already exists"
 }
-& git add -A
+& git add Cargo.toml Cargo.lock packaging/arch/PKGBUILD packaging/linux/io.github.yapfast.Yapfast.metainfo.xml
 & git commit -m "Yapfast $Version"
 if ($LASTEXITCODE -ne 0) {
     Stop-Publish 'git commit failed'

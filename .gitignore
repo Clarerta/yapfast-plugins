@@ -24,3 +24,6 @@ target/
 
 /dist/
 *.old.exe
+
+# Gradle's build cache inside the vendored JNI project.
+**/.gradle/
