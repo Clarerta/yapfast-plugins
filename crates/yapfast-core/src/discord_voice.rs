@@ -827,7 +827,7 @@ pub(crate) async fn call(
                                 } else {
                                     // Muted, so nothing goes through the microphone.
                                     soundboard.play(discord, &hearing, &sound.id, volume);
-                                    state.error = Some(format!("Unmute to play sound -{}", sound.name));
+                                    state.error = Some(format!("To play {} unmute your microphone 67", sound.name));
                                     snapshots.send_replace(state.clone());
                                 }
                             }
