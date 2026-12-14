@@ -84,7 +84,7 @@ GitHub и предлагает обновиться при запуске. Од�
 Версия выглядит так:
 
 ```text
-0.5.0-plugins.2
+0.5.0-plugins.3
 ```
 
 - `0.5.0` — версия upstream Yapfast, на которой основана сборка;
@@ -138,7 +138,7 @@ powershell -ExecutionPolicy Bypass -File .\publish.ps1
 
 Скрипт сам:
 
-1. Поднимает версию: `0.5.0-plugins.2` → `0.5.0-plugins.3`.
+1. Поднимает номер: `0.5.0-plugins.N` → `0.5.0-plugins.(N+1)`.
 2. Собирает release-версию с `YAPFAST_RELEASE=1`.
 3. Считает SHA-256 и создаёт `SHA256SUMS.txt`.
 4. Коммитит версию, ставит тег и пушит в GitHub.
