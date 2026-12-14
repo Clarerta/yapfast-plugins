@@ -100,6 +100,8 @@ impl<'a> BuildInfo<'a> {
             Channel::Nightly
         } else if !self.release {
             Channel::Development
+        } else if self.version.contains("-plugins.") {
+            Channel::Stable
         } else if self.version.contains('-') {
             Channel::Prerelease
         } else {
@@ -205,6 +207,13 @@ mod tests {
         assert_eq!(info.channel(), Channel::Prerelease);
         assert_eq!(info.channel().label(), "Pre-release");
         assert_eq!(info.channel().tone(), 1);
+    }
+
+    #[test]
+    fn a_plugins_build_is_stable() {
+        let info = build("0.5.0-plugins.2", true, None, None);
+        assert_eq!(info.channel(), Channel::Stable);
+        assert_eq!(info.headline(), "Yapfast v0.5.0-plugins.2");
     }
 
     #[test]

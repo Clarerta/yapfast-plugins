@@ -1,9 +1,13 @@
 # Builds this fork's Windows portable build, publishes it as a GitHub release,
 # and leaves the next start of older copies to update themselves.
 #
-#   .\publish.ps1                 # next patch version, for example 0.5.1 -> 0.5.2
-#   .\publish.ps1 -Version 0.6.1  # a version of your choice
-#   .\publish.ps1 -Notes "..."    # release notes instead of the default line
+#   .\publish.ps1                              # next plugins version: 0.5.0-plugins.1 -> 0.5.0-plugins.2
+#   .\publish.ps1 -Version 0.5.0-plugins.3     # a version of your choice
+#   .\publish.ps1 -Notes "..."                 # release notes instead of the default line
+#
+# Plugins builds carry a -plugins.N suffix so their tags never collide with
+# upstream Yapfast's tags. After rebasing onto a newer upstream version (say
+# 0.6.0), run once with -Version 0.6.0-plugins.1; later runs bump N.
 #
 # Needs GitHub CLI logged in (`gh auth login`) and Git Bash for
 # `scripts/set-version`. The working tree must be clean: commit your changes
@@ -57,15 +61,17 @@ if ($status) {
 
 $cargoToml = Join-Path $root 'Cargo.toml'
 $manifest = [IO.File]::ReadAllText($cargoToml)
-$found = [regex]::Match($manifest, '(?m)^version = "(\d+)\.(\d+)\.(\d+)"')
+$found = [regex]::Match($manifest, '(?m)^version = "(\d+\.\d+\.\d+)(?:-plugins\.(\d+))?"')
 if (-not $found.Success) {
-    Stop-Publish 'Cargo.toml has no stable version'
+    Stop-Publish 'Cargo.toml has no X.Y.Z[-plugins.N] version'
 }
 if (-not $Version) {
-    $Version = '{0}.{1}.{2}' -f $found.Groups[1].Value, $found.Groups[2].Value, ([int]$found.Groups[3].Value + 1)
+    $base = $found.Groups[1].Value
+    $next = if ($found.Groups[2].Success) { [int]$found.Groups[2].Value + 1 } else { 1 }
+    $Version = "$base-plugins.$next"
 }
-if ($Version -notmatch '^\d+\.\d+\.\d+$') {
-    Stop-Publish "version must be X.Y.Z, not $Version"
+if ($Version -notmatch '^\d+\.\d+\.\d+-plugins\.\d+$') {
+    Stop-Publish "version must be X.Y.Z-plugins.N, not $Version"
 }
 
 $bash = @(
@@ -124,7 +130,8 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 if (-not $Notes) {
-    $Notes = "Yapfast $Version (plugins build), based on upstream v0.5.0."
+    $base = ($Version -replace '-plugins\.\d+$', '')
+    $Notes = "Yapfast $Version (plugins build), based on upstream v$base."
 }
 & $gh release create $tag $asset (Join-Path $dist 'SHA256SUMS.txt') `
     --title "Yapfast $Version (plugins)" `
