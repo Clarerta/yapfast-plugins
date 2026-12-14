@@ -34,6 +34,23 @@ fn frame(window: HWND) -> Option<RECT> {
     (unsafe { GetWindowRect(window, &mut frame) } != 0).then_some(frame)
 }
 
+/// Which half of its monitor the middle of the window's frame is in: the
+/// right one, and the lower one.
+pub fn side(window: HWND) -> Option<(bool, bool)> {
+    let frame = frame(window)?;
+    // SAFETY: only reads which monitor the window is on.
+    let monitor = unsafe { MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST) };
+    let whole = monitor_info(monitor)?.rcMonitor;
+    let (x, y) = (
+        (frame.left + frame.right) / 2,
+        (frame.top + frame.bottom) / 2,
+    );
+    Some((
+        x > (whole.left + whole.right) / 2,
+        y > (whole.top + whole.bottom) / 2,
+    ))
+}
+
 /// The frame's top left corner while the window is neither maximized,
 /// minimized, when Windows puts it far off screen, nor full screen, when
 /// it covers its monitor.

@@ -177,6 +177,8 @@ pub enum Request {
     /// What the desktop says of reduced motion is read again, for
     /// Accessibility's Sync with computer setting.
     ReadSystemMotion,
+    /// The voice overlay's edit mode, where it is moved, on or off.
+    EditOverlay(bool),
 }
 
 /// Where the keys go.

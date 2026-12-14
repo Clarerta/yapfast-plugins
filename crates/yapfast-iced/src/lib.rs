@@ -310,7 +310,7 @@ pub fn run(
         .title(App::title)
         .default_font(fonts::REGULAR)
         .style(App::window_style)
-        .theme(|app: &App, _| app.theme())
+        .theme(|app: &App, id| app.theme_of(id))
         .scale_factor(App::scale_factor)
         .run();
     // What the window changed last is written before Yapfast ends.

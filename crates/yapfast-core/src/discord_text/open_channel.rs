@@ -171,6 +171,14 @@ pub struct OpenChannel {
     /// Messages deleted while the channel is open. A page asked for before
     /// Discord deleted one can still carry it, and mustn't bring it back.
     deleted: HashSet<u64>,
+    /// Whether deleted messages stay in the timeline, marked, as the message
+    /// log keeps them.
+    pub(super) keep_deleted: bool,
+    /// Earlier versions the log kept of a message shown, oldest first.
+    pub(super) edits: HashMap<u64, Vec<yapfast_discord::cache::LogEdit>>,
+    /// Deleted messages the log kept that the run doesn't hold yet: they
+    /// show when a page reaches them.
+    gone: BTreeMap<u64, Message>,
     /// This account's reactions on their way to Discord, by message and
     /// emoji: another click on one waits for it, as Discord's client does,
     /// so a burst of clicks can't race.
@@ -268,6 +276,9 @@ impl OpenChannel {
             pending: Vec::new(),
             sent: HashSet::new(),
             deleted: HashSet::new(),
+            keep_deleted: false,
+            edits: HashMap::new(),
+            gone: BTreeMap::new(),
             reacting: Arc::default(),
             loading_earlier: false,
             loading_later: false,
@@ -557,6 +568,7 @@ impl OpenChannel {
             }
         }
         self.join();
+        self.place_gone();
     }
 
     /// Once the window reaches the newest messages kept, they show with it.
@@ -679,6 +691,7 @@ impl OpenChannel {
             .messages
             .get(&order)
             .or_else(|| self.latest.as_ref()?.messages.get(&order))
+            .or_else(|| self.gone.get(&order))
     }
 
     /// Applies a gateway event; returns whether the shown messages changed.
@@ -688,6 +701,20 @@ impl OpenChannel {
         {
             self.deleted.insert(id.parse().unwrap_or_default());
         }
+        // The earlier text stays under `(edited)`, as the log keeps it.
+        if self.keep_deleted
+            && let Live::Updated(message) = event
+            && message.channel_id == self.channel
+            && let Some(old) = self.message(message.order()).cloned()
+            && old.content != message.content
+        {
+            let at = super::message_log::now();
+            let edits = self.edits.entry(message.order()).or_default();
+            edits.push(yapfast_discord::cache::LogEdit { message: old, at });
+            if edits.len() > 20 {
+                edits.remove(0);
+            }
+        }
         // The newest kept behind a window follow it as a closed channel's do.
         if self.latest.is_some() {
             if let Live::Created(message) = event
@@ -695,7 +722,13 @@ impl OpenChannel {
             {
                 self.insert_latest(message.clone());
             } else if let Some(latest) = &mut self.latest {
-                self.dirty |= change(&mut latest.messages, &self.channel, event).is_some();
+                self.dirty |= change(
+                    &mut latest.messages,
+                    &self.channel,
+                    event,
+                    self.keep_deleted,
+                )
+                .is_some();
             }
             if let Some(latest) = &mut self.latest {
                 latest.keep_newest(KEPT_MESSAGES);
@@ -726,7 +759,12 @@ impl OpenChannel {
             }
             // Rendered with what Names has, which publishing checks.
             Live::Names => true,
-            _ => match change(&mut self.shown.messages, &self.channel, event) {
+            _ => match change(
+                &mut self.shown.messages,
+                &self.channel,
+                event,
+                self.keep_deleted,
+            ) {
                 Some(order) => {
                     self.rendered.remove(&order);
                     true
@@ -1009,11 +1047,113 @@ impl OpenChannel {
     pub fn deleted(&mut self, id: &str) {
         let order = id.parse().unwrap_or_default();
         self.deleted.insert(order);
+        // With the log on, it stays in the timeline, marked: the gateway's
+        // deletion event marks it too, and its text is kept on disk.
+        if self.keep_deleted {
+            if self.message(order).is_some() {
+                self.dirty = true;
+                self.rendered.remove(&order);
+            }
+            return;
+        }
         let latest = self
             .latest
             .as_mut()
             .is_some_and(|latest| latest.messages.remove(&order).is_some());
         self.dirty |= self.shown.messages.remove(&order).is_some() || latest;
+    }
+
+    /// Leaves the log off: deleted messages go from the timeline, and the
+    /// earlier versions kept go, while their snowflakes stay marked, so a
+    /// page asked for before the deletion can't bring them back.
+    pub(super) fn drop_log(&mut self) {
+        self.keep_deleted = false;
+        self.edits.clear();
+        let deleted: Vec<u64> = self.deleted.iter().copied().collect();
+        let mut changed = false;
+        for order in deleted {
+            changed |= self.shown.messages.remove(&order).is_some();
+            changed |= self
+                .latest
+                .as_mut()
+                .is_some_and(|latest| latest.messages.remove(&order).is_some());
+            changed |= self.gone.remove(&order).is_some();
+            self.rendered.remove(&order);
+        }
+        self.dirty |= changed;
+    }
+
+    /// Forgets what the log kept of `order`: a deleted message goes from the
+    /// timeline, and an edited one keeps only its current text; whether
+    /// anything changed. A deleted message's snowflake stays marked, so a page
+    /// asked for before can't bring it back.
+    pub(super) fn forget(&mut self, order: u64) -> bool {
+        let mut changed = self.edits.remove(&order).is_some();
+        if self.deleted.contains(&order) {
+            changed |= self.shown.messages.remove(&order).is_some();
+            changed |= self
+                .latest
+                .as_mut()
+                .is_some_and(|latest| latest.messages.remove(&order).is_some());
+            changed |= self.gone.remove(&order).is_some();
+        }
+        if changed {
+            self.rendered.remove(&order);
+        }
+        self.dirty |= changed;
+        changed
+    }
+
+    /// Takes in the log kept of this channel: deleted messages show marked,
+    /// and edits keep their earlier versions. Their rows render again.
+    pub(super) fn merge_log(&mut self, entries: Vec<yapfast_discord::cache::LogEntry>) {
+        let mut changed = false;
+        for entry in entries {
+            let order = entry.message.order();
+            if entry.deleted {
+                changed |= self.deleted.insert(order);
+            }
+            if !entry.edits.is_empty() && !self.edits.contains_key(&order) {
+                self.edits.insert(order, entry.edits);
+                changed = true;
+            }
+            if entry.deleted
+                && !self.shown.messages.contains_key(&order)
+                && !self
+                    .latest
+                    .as_ref()
+                    .is_some_and(|latest| latest.messages.contains_key(&order))
+            {
+                self.gone.insert(order, entry.message);
+            }
+            changed |= self.rendered.remove(&order).is_some();
+        }
+        changed |= self.place_gone();
+        self.dirty |= changed;
+    }
+
+    /// Puts the logged deleted messages among the run when a page has
+    /// reached their snowflakes. They stay out until then, so the timeline
+    /// never jumps over the gap they'd leave.
+    fn place_gone(&mut self) -> bool {
+        let (Some(&first), Some(&last)) = (
+            self.shown.messages.keys().next(),
+            self.shown.messages.keys().next_back(),
+        ) else {
+            return false;
+        };
+        let insert: Vec<(u64, Message)> = self
+            .gone
+            .range(first..=last)
+            .filter(|(order, _)| !self.shown.messages.contains_key(order))
+            .map(|(&order, message)| (order, message.clone()))
+            .collect();
+        let changed = !insert.is_empty();
+        for (order, message) in insert {
+            self.shown.messages.insert(order, message);
+            self.rendered.remove(&order);
+        }
+        changed
     }
 
     /// Adds this account's reaction, or removes it if it is there. The
@@ -1864,6 +2004,24 @@ impl OpenChannel {
         // Discord's client: Discord has no copy to reply to, react to, pin
         // or delete.
         let shared = !message.ephemeral;
+        let edits = self
+            .edits
+            .get(&message.order())
+            .map(|versions| {
+                versions
+                    .iter()
+                    .map(|edit| {
+                        let (body, _) = rendered(discord, server, &edit.message.content);
+                        let timestamp = edit.at.saturating_mul(1000);
+                        crate::chat::MessageEdit {
+                            body,
+                            timestamp,
+                            time: crate::clock::time(timestamp),
+                        }
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         ChatMessage {
             id,
             item: format!("d:{}", message.id),
@@ -1917,7 +2075,8 @@ impl OpenChannel {
             timestamp,
             own,
             edited: message.edited,
-            deleted: false,
+            deleted: self.deleted.contains(&message.order()),
+            edits,
             blocked: snapshot.blocked.contains(&message.author_id),
             ignored: snapshot.ignored.contains(&message.author_id),
             mentions_me: message.highlights_me(me, marks),
@@ -2138,8 +2297,14 @@ pub(super) fn upload_name(name: &str, spoiler: bool) -> String {
 const SPOILER: &str = "SPOILER_";
 
 /// Applies an edit, a deletion or a reaction in `channel` to the messages
-/// it changes; the snowflake of the one it changed, if any.
-fn change(messages: &mut BTreeMap<u64, Message>, channel: &str, event: &Live) -> Option<u64> {
+/// it changes; the snowflake of the one it changed, if any. A deletion keeps
+/// the message when the log does.
+fn change(
+    messages: &mut BTreeMap<u64, Message>,
+    channel: &str,
+    event: &Live,
+    keep_deleted: bool,
+) -> Option<u64> {
     match event {
         Live::Updated(message) if message.channel_id == channel => {
             let known = messages.get_mut(&message.order())?;
@@ -2179,7 +2344,11 @@ fn change(messages: &mut BTreeMap<u64, Message>, channel: &str, event: &Live) ->
             id: message,
         } if id == channel => {
             let order = message.parse().unwrap_or_default();
-            messages.remove(&order).map(|_| order)
+            if keep_deleted {
+                messages.contains_key(&order).then_some(order)
+            } else {
+                messages.remove(&order).map(|_| order)
+            }
         }
         Live::Reaction {
             channel: id,

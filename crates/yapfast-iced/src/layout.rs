@@ -137,6 +137,9 @@ pub struct Layout {
     /// How wide the picture in the window's corner was dragged: the stream
     /// watched, this account's screen or a camera.
     pub corner_width: Option<f32>,
+    /// How tall a DM's call above its messages was dragged, by its bottom
+    /// edge; unset, it takes its share of the room.
+    pub dm_call_height: Option<f32>,
     /// How wide the expression picker's edge was dragged.
     #[serde(alias = "gif_picker_width")]
     pub picker_width: Option<f32>,
@@ -324,6 +327,12 @@ pub struct Prefs {
     pub show_hidden_channels: bool,
     pub sync_discord_reads: Option<bool>,
     pub show_idle: Option<bool>,
+    /// The message log: on unless turned off, keeping deleted messages and
+    /// earlier versions of edits, and leaving out this account's own or
+    /// bots' when asked.
+    pub message_log: Option<bool>,
+    pub message_log_own: Option<bool>,
+    pub message_log_bots: Option<bool>,
     /// Game Activity's own games: an executable and what to show for it.
     pub game_executables: Vec<(String, String)>,
     /// Programs and games never shown as the game played, while each is
@@ -335,6 +344,17 @@ pub struct Prefs {
     pub update_nightlies: bool,
     pub skipped_update: Option<String>,
     pub announced_update: Option<String>,
+}
+
+impl Prefs {
+    /// The message log's settings, as the switches chose them.
+    pub fn message_log_settings(&self) -> yapfast_core::chat::MessageLogSettings {
+        yapfast_core::chat::MessageLogSettings {
+            enabled: self.message_log.unwrap_or(true),
+            ignore_own: self.message_log_own.unwrap_or(false),
+            ignore_bots: self.message_log_bots.unwrap_or(false),
+        }
+    }
 }
 
 /// A program or game on Game activity's list of those never shown as the game
@@ -592,6 +612,16 @@ pub struct Voice {
     /// key: see [`yapfast_core::voice_modules`].
     pub voice_modules: yapfast_core::voice_modules::Modules,
     pub discord_voice_qos: bool,
+    /// The call's overlay over the game, which shows who speaks at a corner
+    /// of the screen; made as Yapfast starts, and off unless turned on.
+    pub voice_overlay: bool,
+    pub voice_overlay_corner: crate::call::overlay::Corner,
+    /// Where the overlay's window was moved to, in logical pixels from the
+    /// desktop's top left; none until it has been moved, when it sits in
+    /// its corner.
+    pub voice_overlay_pos: Option<(f32, f32)>,
+    /// Which side of the name the overlay puts the picture on.
+    pub voice_overlay_avatar: crate::call::overlay::AvatarSide,
     /// The quietest speech Discord calls send, in dBFS.
     pub input_sensitivity: Option<i32>,
     /// Push to talk, its keybind and its release delay in ms.
@@ -758,6 +788,7 @@ impl Layout {
             Action::SetPinned(self.pinned.clone()),
             Action::ShowHiddenChannels(self.prefs.show_hidden_channels),
             Action::SyncDiscordReads(self.prefs.sync_discord_reads.unwrap_or(true)),
+            Action::MessageLog(self.prefs.message_log_settings()),
             Action::ReplyPing(self.prefs.reply_ping.unwrap_or(true)),
             Action::SetCosmetics(self.prefs.cosmetics()),
             Action::StripTracking(self.prefs.strip_tracking.unwrap_or(true)),

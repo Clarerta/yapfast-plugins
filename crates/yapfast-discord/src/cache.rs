@@ -98,6 +98,12 @@ const LARGEST_PICTURE: usize = 8 * 1024 * 1024;
 const CHANNELS: usize = 300;
 /// Of each channel, the newest messages kept.
 pub const CHANNEL_MESSAGES: usize = 100;
+/// The most deleted or edited messages kept of a channel.
+const LOG_ENTRIES: usize = 100;
+/// The most channels whose message log is kept; the least lately used go.
+const LOG_CHANNELS: usize = 300;
+/// How long the message log keeps an entry, in seconds.
+const LOG_AGE: u64 = 30 * 24 * 60 * 60;
 /// The most profiles kept; the least lately shown go. One takes 1-5 KB.
 const PROFILES: usize = 500;
 
@@ -119,6 +125,30 @@ struct Saved {
     names: SavedNames,
     #[serde(default)]
     lists: Vec<MemberList>,
+}
+
+/// An earlier version of a message's text, and when the edit replaced it, in
+/// Unix seconds.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct LogEdit {
+    pub message: Message,
+    pub at: u64,
+}
+
+/// A deleted message, or one whose earlier versions the log keeps, as
+/// `discord-log/` holds it. `message` is the last version seen; `edits` the
+/// ones before it, oldest first.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct LogEntry {
+    pub message: Message,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub edits: Vec<LogEdit>,
+    #[serde(default)]
+    pub deleted: bool,
+    /// When this entry last changed, in Unix seconds; entries older than
+    /// [`LOG_AGE`] go.
+    #[serde(default)]
+    pub at: u64,
 }
 
 /// [`Saved`] as it's written, from what the service holds rather than
@@ -161,12 +191,13 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// Keeps the account in `file` from now on, and the rest beside it.
 pub fn keep_in(file: PathBuf) {
     *lock(&FILE) = Some(file);
-    if let (Some(pictures), Some(gifs), Some(messages), Some(profiles), Some(videos)) = (
+    if let (Some(pictures), Some(gifs), Some(messages), Some(profiles), Some(videos), Some(log)) = (
         pictures(),
         gifs(),
         messages_directory(),
         profiles_directory(),
         videos(),
+        log_directory(),
     ) {
         let text = [self::file(), favorite_gifs_file()];
         let previews = previews();
@@ -181,7 +212,12 @@ pub fn keep_in(file: PathBuf) {
         }
         std::thread::spawn(move || {
             let _ = std::fs::remove_dir_all(&earlier);
-            unsealed(text.into_iter().flatten(), [&messages, &profiles]);
+            unsealed(
+                text.into_iter().flatten(),
+                [&messages, &profiles, &log]
+                    .map(PathBuf::as_path)
+                    .into_iter(),
+            );
             if let Some(previews) = &previews {
                 prune(previews, PREVIEWS_SIZE, usize::MAX);
             }
@@ -195,6 +231,7 @@ pub fn keep_in(file: PathBuf) {
             prune(&gifs, GIFS_SIZE, usize::MAX);
             prune(&messages, u64::MAX, CHANNELS);
             prune(&profiles, u64::MAX, PROFILES);
+            prune(&log, u64::MAX, LOG_CHANNELS);
             // Videos played before Yapfast last closed.
             prune(&videos, 0, 0);
         });
@@ -203,7 +240,10 @@ pub fn keep_in(file: PathBuf) {
 
 /// Deletes `files`, and those in `directories`, that Yapfast kept before it
 /// encrypted them.
-fn unsealed(files: impl Iterator<Item = PathBuf>, directories: [&Path; 2]) {
+fn unsealed<'a>(
+    files: impl Iterator<Item = PathBuf>,
+    directories: impl IntoIterator<Item = &'a Path>,
+) {
     let kept = directories
         .into_iter()
         .filter_map(|directory| std::fs::read_dir(directory).ok())
@@ -598,6 +638,10 @@ fn messages_directory() -> Option<PathBuf> {
     Some(file()?.with_file_name("discord-messages"))
 }
 
+fn log_directory() -> Option<PathBuf> {
+    Some(file()?.with_file_name("discord-log"))
+}
+
 fn profiles_directory() -> Option<PathBuf> {
     Some(file()?.with_file_name("discord-profiles"))
 }
@@ -829,6 +873,64 @@ pub fn save_messages(channel: &str, messages: Vec<Message>) {
     let written = write_sealed(&file, &newest);
     if let Err(error) = written {
         tracing::warn!(%error, "could not save a Discord channel");
+    }
+}
+
+/// Where a channel's message log is kept. Channel ids are numbers, which
+/// keeps the name a plain file name.
+fn log_file(channel: &str) -> Option<PathBuf> {
+    if channel.is_empty() || !channel.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    Some(log_directory()?.join(format!("{channel}.json")))
+}
+
+/// This moment, in Unix seconds.
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|since| since.as_secs())
+        .unwrap_or_default()
+}
+
+/// The message log kept of a channel for this login, oldest first. It reads
+/// the disk, so the async side calls it off its threads.
+pub fn logged_messages(channel: &str) -> Vec<LogEntry> {
+    let Some(file) = log_file(channel) else {
+        return Vec::new();
+    };
+    let Some(mut entries) = read_sealed::<Vec<LogEntry>>(&file, "a saved message log") else {
+        return Vec::new();
+    };
+    let now = now_secs();
+    entries.retain(|entry| entry.at == 0 || now.saturating_sub(entry.at) < LOG_AGE);
+    // Used now, so pruning keeps it longer.
+    touch(&file);
+    entries
+}
+
+/// Keeps a channel's newest [`LOG_ENTRIES`] log entries, oldest first, of
+/// those younger than [`LOG_AGE`]. It writes to disk, so the async side calls
+/// it off its threads.
+pub fn save_log(channel: &str, mut entries: Vec<LogEntry>) {
+    let Some(file) = log_file(channel) else {
+        return;
+    };
+    let now = now_secs();
+    entries.retain(|entry| entry.at == 0 || now.saturating_sub(entry.at) < LOG_AGE);
+    entries.sort_by_key(|entry| entry.message.order());
+    let newest = &entries[entries.len().saturating_sub(LOG_ENTRIES)..];
+    let written = if newest.is_empty() {
+        match std::fs::remove_file(&file) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error.into()),
+        }
+    } else {
+        write_sealed(&file, &newest)
+    };
+    if let Err(error) = written {
+        tracing::warn!(%error, "could not save a message log");
     }
 }
 
@@ -1102,6 +1204,7 @@ pub fn forget() {
         messages_directory(),
         profiles_directory(),
         videos(),
+        log_directory(),
     ]
     .into_iter()
     .flatten()

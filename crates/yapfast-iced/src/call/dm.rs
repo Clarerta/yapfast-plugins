@@ -8,7 +8,7 @@ use std::time::Duration;
 use iced::{
     Alignment, Border, Color, Element, Length, Padding,
     advanced::{Shell, renderer},
-    widget::{Space, column, container, opaque, row, text},
+    widget::{Space, column, container, mouse_area, opaque, row, stack, text},
     window,
 };
 use yapfast_core::chat::ChatRoom;
@@ -32,6 +32,12 @@ const INVITE: f32 = 210.0;
 /// shows large.
 const SHARE: f32 = 0.8;
 const SHARE_FOCUSED: f32 = 1.8;
+/// The least the messages and the composer keep under a call panel dragged
+/// tall.
+const MESSAGES_LEAST: f32 = 160.0;
+/// How tall the strip on the panel's bottom edge is, which a drag resizes
+/// the panel by.
+const GRIP: f32 = 6.0;
 /// The incoming call's card, and how far under the window's top it shows.
 const INCOMING_WIDTH: f32 = 300.0;
 const INCOMING_TOP: f32 = 64.0;
@@ -59,12 +65,36 @@ pub fn dm_panel_height(app: &App, below_header: f32) -> f32 {
     if !crate::call::stage::voice_here(app) {
         return INVITE;
     }
+    // Dragged by its bottom edge, as Discord's call is: that height stays,
+    // within what leaves the messages their room.
+    if let Some(wanted) = app.layout.dm_call_height {
+        return wanted.clamp(CALL_LEAST, most(room));
+    }
     let share = if app.call.focus.is_some() {
         SHARE_FOCUSED
     } else {
         SHARE
     };
     (room * share / (1.0 + share)).max(CALL_LEAST)
+}
+
+/// The tallest the panel goes with `room` between the header and the
+/// composer.
+fn most(room: f32) -> f32 {
+    (room - MESSAGES_LEAST).max(CALL_LEAST)
+}
+
+/// The panel's height now, where it shows.
+pub fn panel_height(app: &App) -> f32 {
+    dm_panel_height(app, app.window.height - crate::header::HEIGHT - 1.0)
+}
+
+/// `wanted` as a height the panel can have: not under what it takes to show
+/// a call, nor over what leaves the messages their room.
+pub fn fit_height(app: &App, wanted: f32) -> f32 {
+    let below_header = app.window.height - crate::header::HEIGHT - 1.0;
+    let room = (crate::composer::composer_top(app) - (app.window.height - below_header)).max(0.0);
+    wanted.clamp(CALL_LEAST, most(room))
 }
 
 /// The DM's call above its messages, while it shows.
@@ -79,13 +109,29 @@ pub fn dm_call_view(app: &App) -> Option<Element<'_, Message>> {
     };
     let theme = &app.theme;
     let stage = theme.stage;
+    let panel = column![
+        container(body)
+            .width(Length::Fill)
+            .height(height - 1.0)
+            .style(move |_| fill(stage)),
+        controls::bar(theme.edge, Length::Fill, 1),
+    ];
+    if !crate::call::stage::voice_here(app) {
+        return Some(panel.into());
+    }
+    // A strip over the panel's bottom edge: a drag makes the call taller or
+    // shorter, and a double click gives it its own height back.
+    let grip = mouse_area(Space::new().width(Length::Fill).height(GRIP))
+        .on_press(Message::Call(Event::PanelGrab))
+        .on_double_click(Message::Call(Event::PanelReset))
+        .interaction(iced::mouse::Interaction::ResizingVertically);
     Some(
-        column![
-            container(body)
+        stack![
+            panel,
+            container(grip)
                 .width(Length::Fill)
-                .height(height - 1.0)
-                .style(move |_| fill(stage)),
-            controls::bar(theme.edge, Length::Fill, 1),
+                .height(Length::Fill)
+                .align_y(Alignment::End)
         ]
         .into(),
     )

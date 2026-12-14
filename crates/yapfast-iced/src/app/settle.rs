@@ -241,6 +241,10 @@ impl App {
                     }
                     Request::Restart => tasks.push(self.restart()),
                     Request::ReadSystemMotion => tasks.push(crate::shell::read_system_motion()),
+                    Request::EditOverlay(on) => tasks.push(crate::call::overlay::update(
+                        self,
+                        crate::call::overlay::Event::Edit(on),
+                    )),
                     Request::PlaceEmoji { target, key } => {
                         tasks.push(crate::picker::place_emoji(self, target, key));
                     }

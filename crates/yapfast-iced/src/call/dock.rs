@@ -183,7 +183,10 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
         right: 8.0,
         left: 0.0,
     });
-    if active && let Some(people) = people(ctx, voice) {
+    if LIST_PEOPLE
+        && active
+        && let Some(people) = people(ctx, voice)
+    {
         dock = dock.push(people);
     }
     if active && let Some(sharing) = &voice.sharing {
@@ -414,6 +417,11 @@ fn sharing_line<'a>(
     .align_y(Alignment::Center)
     .into()
 }
+
+/// Whether the dock lists who else is in the call. Off, it keeps its status
+/// line and its buttons, close above the account's card; turn it on to
+/// bring the list back.
+const LIST_PEOPLE: bool = false;
 
 /// How many people the dock lists before "and N more".
 const LISTED: usize = 8;

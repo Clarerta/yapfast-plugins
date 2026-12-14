@@ -103,6 +103,34 @@ impl Application {
         self.delete_message(item)
     }
 
+    /// Forgets what the log kept of `item`: a deleted message goes from the
+    /// timeline and the log, and an edited one keeps only its current text.
+    pub(super) fn forget_history(&mut self, item: String) -> Vec<Effect> {
+        let Some(room) = self.state.room_of(&item).cloned() else {
+            return vec![];
+        };
+        let Some((deleted, edited)) = self
+            .state
+            .message(&item)
+            .map(|message| (message.deleted, !message.edits.is_empty()))
+        else {
+            return vec![];
+        };
+        if !deleted && !edited {
+            return vec![];
+        }
+        if self.state.preview {
+            self.update_sample(&room, &item, |message| message.edits.clear());
+            return vec![];
+        }
+        let Some(order) = discord::item_order(&item) else {
+            return vec![];
+        };
+        vec![Effect::Backend(Command::Discord(
+            DiscordCommand::ForgetHistory { room, order },
+        ))]
+    }
+
     /// Whether a message's menu offers Mark Unread, as Discord's client
     /// does: on a sent message in a Discord channel or DM, or in a thread
     /// this account is in and that isn't archived, since Discord's client

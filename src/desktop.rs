@@ -245,6 +245,66 @@ impl yapfast_iced::Desktop for Shell {
         }
     }
 
+    fn keep_on_top(&self, window: &dyn yapfast_iced::Window) {
+        #[cfg(windows)]
+        if let Some(hwnd) = win32(window) {
+            use windows_sys::Win32::UI::WindowsAndMessaging::{
+                HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos,
+            };
+            // SAFETY: the handle is the window's, alive while the window's
+            // thread runs this; only its place in the stack changes.
+            unsafe {
+                SetWindowPos(
+                    hwnd,
+                    HWND_TOPMOST,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                );
+            }
+        }
+        #[cfg(not(windows))]
+        let _ = window;
+    }
+
+    fn show_without_focus(&self, window: &dyn yapfast_iced::Window, show: bool) -> bool {
+        #[cfg(windows)]
+        {
+            use windows_sys::Win32::UI::WindowsAndMessaging::{
+                SW_HIDE, SW_SHOWNOACTIVATE, ShowWindow,
+            };
+            let Some(hwnd) = win32(window) else {
+                return false;
+            };
+            // SAFETY: the handle is the window's, alive while the window's
+            // thread runs this; only whether it shows changes, and no focus
+            // is taken.
+            unsafe {
+                ShowWindow(hwnd, if show { SW_SHOWNOACTIVATE } else { SW_HIDE });
+            }
+            true
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (window, show);
+            false
+        }
+    }
+
+    fn screen_side(&self, window: &dyn yapfast_iced::Window) -> Option<(bool, bool)> {
+        #[cfg(windows)]
+        {
+            crate::window_place::side(win32(window)?)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = window;
+            None
+        }
+    }
+
     fn window_place(&self, window: &dyn yapfast_iced::Window) -> Option<[i32; 2]> {
         #[cfg(windows)]
         {

@@ -8,6 +8,11 @@ fn main() {
     println!("cargo:rerun-if-changed=assets/icons/app/yapfast.ico");
     build_info();
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        // iced's boot call nests the whole daemon in one frame, and resolving
+        // the installed themes under it needs more than the linker's default
+        // 1 MB of main-thread stack: a theme in the store overflowed it at
+        // start-up. The reserve is address space only; pages commit as used.
+        println!("cargo:rustc-link-arg-bins=/STACK:16777216");
         windows_resources();
     }
 }

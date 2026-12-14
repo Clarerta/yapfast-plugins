@@ -198,7 +198,10 @@ pub fn message_content<'a>(
             .align_y(Alignment::Center),
         );
     }
-    let ink = if message.deleted || message.delivery != chat::Delivery::default() {
+    // A deleted message the log kept reads in red, as the Vencord plugin's.
+    let ink = if message.deleted {
+        theme.danger
+    } else if message.delivery != chat::Delivery::default() {
         theme.muted
     } else if message.notice.is_some() {
         theme.secondary
@@ -233,13 +236,31 @@ pub fn message_content<'a>(
     if message.flags & LOADING != 0 {
         content = content.push(thinking(ctx, message));
     }
-    if message.edited && message.notice.is_none() && !editing {
+    let edited = message.edited && message.notice.is_none() && !editing;
+    if edited || message.deleted {
+        // One small line for both marks, red once the message is deleted.
+        let mut marks = Vec::new();
+        if edited {
+            marks.push("(edited)");
+        }
+        if message.deleted {
+            marks.push("(deleted)");
+        }
         content = content.push(
-            text("(edited)")
+            text(marks.join(" "))
                 .size(theme.type_size("small", 10.0))
                 .font(theme.font("small", REGULAR))
-                .color(theme.muted),
+                .color(if message.deleted {
+                    theme.danger
+                } else {
+                    theme.muted
+                }),
         );
+    }
+    // The log's earlier versions always show under it, as the Vencord
+    // plugin's do, not behind a click.
+    if edited && !message.edits.is_empty() {
+        content = content.push(earlier_versions(ctx, message));
     }
     let gallery = Gallery::of(
         &message.attachments,
@@ -1300,6 +1321,8 @@ fn author_line<'a>(
     }
     // See-through, the name reads over the desktop (`Theme::legible_name`).
     let color = theme.legible_name(color);
+    // The name of a deleted message is red too, whatever its role colour.
+    let color = if message.deleted { theme.danger } else { color };
     let author = ctx.themes.marked(
         &theme.id,
         yapfast_core::themes::chrome::Place::Author,
@@ -1345,7 +1368,7 @@ fn author_line<'a>(
     // one colour.
     let spans = match cosmetics
         .colours(message.color_end)
-        .filter(|_| message.color.is_some() && content.is_none())
+        .filter(|_| message.color.is_some() && content.is_none() && !message.deleted)
     {
         Some(end) => crate::looks::gradient_letters(
             &shown_author,
@@ -1494,6 +1517,24 @@ fn folding<'a>(
     .style(controls::ink_style(theme.link, theme.text));
     let line = line_height(ctx);
     Fold::new(body, more, !whole, (line * 15.0, line * 12.0, 3.0)).into()
+}
+
+/// A message's earlier texts, as the log kept them, under `(edited)`.
+fn earlier_versions<'a>(
+    ctx: crate::ctx::Ctx<'a>,
+    message: &'a chat::ChatMessage,
+) -> Element<'a, Message> {
+    let theme = ctx.look.theme;
+    let ink = if message.deleted {
+        theme.danger
+    } else {
+        theme.muted
+    };
+    let mut list = column![].spacing(2);
+    for edit in &message.edits {
+        list = list.push(text(edit.body.as_str()).size(text_size(ctx)).color(ink));
+    }
+    list.into()
 }
 
 /// Before this thread (by its snowflake, July 2022), Discord counted a

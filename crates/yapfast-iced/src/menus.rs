@@ -248,6 +248,9 @@ pub enum MenuAct {
     Delete,
     /// Delete without asking, as Shift and the hover bar's Delete do.
     DeleteNow,
+    /// Forget what the log kept: a deleted message goes, and an edited one
+    /// keeps only its current text.
+    ForgetHistory,
     Field(crate::composer::Writing, MenuEdit),
     /// The composer's + menu.
     Upload,
@@ -579,7 +582,19 @@ pub fn open_menu(app: &mut App, index: usize, at: Point) -> Task<Message> {
         return Task::none();
     };
     if message.deleted {
-        return Task::none();
+        let rows = vec![MenuRow {
+            danger: true,
+            ..MenuRow::new(
+                MenuAct::ForgetHistory,
+                "Remove deleted message",
+                Icon::Trash,
+            )
+        }];
+        app.win.menu = Some(Menu {
+            item: Some(message.item.clone()),
+            ..Menu::new(at, rows)
+        });
+        return operation::focus(NOBODY);
     }
     let row = MenuRow::new;
     let mut rows = Vec::new();
@@ -656,6 +671,13 @@ pub fn open_menu(app: &mut App, index: usize, at: Point) -> Task<Message> {
             row(MenuAct::MarkUnread, "Mark Unread", Icon::MessageCircle)
                 .shortcut(Shortcut::Char('u')),
         );
+    }
+    if message.edited && !message.edits.is_empty() {
+        rows.push(row(
+            MenuAct::ForgetHistory,
+            "Forget earlier versions",
+            Icon::History,
+        ));
     }
     let link = state.message_link(&message.item);
     if link.is_some() {
@@ -1161,6 +1183,10 @@ pub fn act(
         }
         MenuAct::DeleteNow => {
             app.client.dispatch(Action::DeleteNow(item));
+            Task::batch([app.sync(), focus])
+        }
+        MenuAct::ForgetHistory => {
+            app.client.dispatch(Action::ForgetHistory(item));
             Task::batch([app.sync(), focus])
         }
         MenuAct::Forward => {

@@ -19,7 +19,7 @@ use yapfast_discord::{
 };
 
 use crate::{
-    discord_audio::Hearing,
+    discord_audio::{Hearing, Outgoing},
     video::Video,
     video_player::Resampler,
     voice::{SoundChoice, SoundGroup},
@@ -28,9 +28,9 @@ use crate::{
 /// Discord takes sounds up to 5.2 s; anything longer is cut there and a
 /// little after, so a file that claims more can't fill the memory.
 const LONGEST_SECONDS: usize = 6;
-/// What the downloaded files kept for playing again may take: a few dozen
-/// typical sounds.
-const KEPT_FILES: usize = 2 << 20;
+/// How many downloaded files this call keeps for playing again: the last
+/// two, as in a small cache the user settles on.
+const KEPT_FILES: usize = 2;
 
 /// How long Discord gets to send every server's sounds for [`Catalog`].
 const CATALOG_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
@@ -103,6 +103,9 @@ pub(crate) struct Soundboard {
     /// runs, and again once the sounds change.
     shown: Option<Option<Allowed>>,
     files: Arc<Mutex<Files>>,
+    /// Where sounds played without Discord's soundboard go out through the
+    /// account's microphone.
+    outgoing: Arc<Outgoing>,
 }
 
 /// Which sounds this account may play in the call.
@@ -113,22 +116,16 @@ struct Allowed {
 }
 
 impl Soundboard {
-    /// Asks for the sounds this account may play in a call in `guild`, or
-    /// with [`PRIVATE`] a DM's: Discord's own, the server's, and with Nitro
-    /// every server's, which Discord's client asks for as a call connects.
-    pub(crate) fn start(discord: &Discord, guild: &str) -> Self {
+    /// Asks for Discord's own sounds and every server's for a call. Sounds
+    /// from other servers are played through the account's microphone without
+    /// Nitro, so the panel lists them all as with Nitro.
+    pub(crate) fn start(discord: &Discord, outgoing: Arc<Outgoing>) -> Self {
         let snapshot = discord.snapshots().borrow().clone();
-        let guilds = if nitro(&snapshot) {
-            snapshot
-                .servers
-                .iter()
-                .map(|server| server.id.clone())
-                .collect()
-        } else if guild != PRIVATE {
-            vec![guild.to_owned()]
-        } else {
-            vec![]
-        };
+        let guilds = snapshot
+            .servers
+            .iter()
+            .map(|server| server.id.clone())
+            .collect();
         discord.request_soundboard(guilds);
         Self {
             defaults: Arc::from([]),
@@ -136,6 +133,7 @@ impl Soundboard {
             favorites: Vec::new(),
             shown: None,
             files: Arc::default(),
+            outgoing,
         }
     }
 
@@ -198,7 +196,9 @@ impl Soundboard {
         }
     }
 
-    /// The sound with this id, if this account may play it in the call.
+    /// The sound with this id, if the call may play soundboard sounds. A
+    /// sound from another server, or one the server lacks boosts for, is
+    /// still found: it can play through the microphone.
     pub(crate) fn find(
         &self,
         snapshot: &Snapshot,
@@ -207,10 +207,23 @@ impl Soundboard {
         channel: &str,
         id: &str,
     ) -> Option<Sound> {
-        let allowed = allowed(snapshot, me, guild, channel)?;
-        self.all()
-            .find(|sound| sound.id == id && playable(sound, guild, allowed))
-            .cloned()
+        allowed(snapshot, me, guild, channel)?;
+        self.all().find(|sound| sound.id == id).cloned()
+    }
+
+    /// Whether Discord's own soundboard lets `sound` play in the call in
+    /// `guild`: Discord's own anywhere, a server's in its own voice channels,
+    /// and with Nitro and the permission to use external sounds, any server's;
+    /// never while the server lacks the boosts its slot needs.
+    pub(crate) fn natively_playable(
+        &self,
+        snapshot: &Snapshot,
+        me: &str,
+        guild: &str,
+        channel: &str,
+        sound: &Sound,
+    ) -> bool {
+        allowed(snapshot, me, guild, channel).is_some_and(|allowed| playable(sound, guild, allowed))
     }
 
     fn all(&self) -> impl Iterator<Item = &Sound> {
@@ -219,6 +232,8 @@ impl Soundboard {
 
     /// The sounds to offer in the call, when they changed since last asked,
     /// or what may be played did: none where the call has no soundboard.
+    /// Every server's sounds are offered, even those Discord's soundboard
+    /// won't send without Nitro; those play through the microphone.
     pub(crate) fn groups(
         &mut self,
         snapshot: &Snapshot,
@@ -231,23 +246,59 @@ impl Soundboard {
             return None;
         }
         self.shown = Some(allowed);
-        let Some(allowed) = allowed else {
+        if allowed.is_none() {
             return Some(None);
-        };
+        }
         let groups = grouped(
             snapshot,
             &self.defaults,
             &self.servers,
             &self.favorites,
             guild,
-            |sound| playable(sound, guild, allowed),
+            |_| true,
         );
         Some(Some(groups.into()))
     }
 
     /// Plays the sound `id` into the call at its own `volume`, downloading
-    /// it unless this call played it already.
+    /// it unless this call played it already. This plays it in the call and
+    /// its speakers through Discord's soundboard.
     pub(crate) fn play(&self, discord: &Discord, hearing: &Arc<Hearing>, id: &str, volume: f32) {
+        self.play_with(discord, hearing, None, id, volume, volume);
+    }
+
+    /// Plays the sound `id` into the call and its speakers, and also mixes
+    /// it into this account's microphone, so everyone hears it without
+    /// Discord's soundboard (and without Nitro for another server's sounds).
+    /// `heard` includes the account's soundboard volume, which only changes
+    /// how loud this machine hears it; `sent` is the sound's own volume.
+    pub(crate) fn play_through_microphone(
+        &self,
+        discord: &Discord,
+        hearing: &Arc<Hearing>,
+        id: &str,
+        heard: f32,
+        sent: f32,
+    ) {
+        self.play_with(
+            discord,
+            hearing,
+            Some(self.outgoing.clone()),
+            id,
+            heard,
+            sent,
+        );
+    }
+
+    fn play_with(
+        &self,
+        discord: &Discord,
+        hearing: &Arc<Hearing>,
+        outgoing: Option<Arc<Outgoing>>,
+        id: &str,
+        heard: f32,
+        sent: f32,
+    ) {
         let (discord, hearing, files, id) = (
             discord.clone(),
             hearing.clone(),
@@ -265,8 +316,13 @@ impl Soundboard {
                         data
                     }
                 };
-                let samples = tokio::task::spawn_blocking(move || decode(&data)).await??;
-                hearing.play(samples, volume);
+                let samples: Arc<[i16]> = tokio::task::spawn_blocking(move || decode(&data))
+                    .await??
+                    .into();
+                hearing.play_shared(samples.clone(), heard);
+                if let Some(outgoing) = outgoing {
+                    outgoing.play(samples, sent);
+                }
                 anyhow::Ok(())
             };
             if let Err(error) = played.await {
@@ -416,7 +472,6 @@ fn choice(sound: &Sound, favorite: bool) -> SoundChoice {
 #[derive(Default)]
 struct Files {
     kept: VecDeque<(String, Arc<[u8]>)>,
-    size: usize,
 }
 
 impl Files {
@@ -432,12 +487,9 @@ impl Files {
         if self.kept.iter().any(|(kept, _)| kept == id) {
             return;
         }
-        self.size += data.len();
         self.kept.push_back((id.to_owned(), data));
-        while self.size > KEPT_FILES
-            && let Some((_, gone)) = self.kept.pop_front()
-        {
-            self.size -= gone.len();
+        while self.kept.len() > KEPT_FILES {
+            self.kept.pop_front();
         }
     }
 }
@@ -499,16 +551,19 @@ mod tests {
     }
 
     #[test]
-    fn keeps_the_latest_files_up_to_their_size() {
+    fn keeps_the_two_latest_files() {
         let mut files = Files::default();
-        let half: Arc<[u8]> = vec![0; KEPT_FILES / 2].into();
-        files.keep("1", half.clone());
-        files.keep("2", half.clone());
+        let data: Arc<[u8]> = vec![0; 100].into();
+        files.keep("1", data.clone());
+        files.keep("2", data.clone());
         // Played again, the first is the latest, and the second goes.
         assert!(files.get("1").is_some());
-        files.keep("3", half);
+        files.keep("3", data.clone());
         assert!(files.get("2").is_none());
         assert!(files.get("1").is_some() && files.get("3").is_some());
+        files.keep("4", data);
+        assert!(files.get("1").is_none());
+        assert!(files.get("3").is_some() && files.get("4").is_some());
     }
 
     #[test]

@@ -508,7 +508,7 @@ pub fn call_panel(app: &App) -> Element<'_, Message> {
     let description = voice_description(app);
     let hint = [CALL_HINT, VOICE_HINT].contains(&description.as_str());
     let words: Element<'_, Message> = if hint && app.layout.hide_voice_hint {
-        Space::new().width(Length::Fill).into()
+        Space::new().into()
     } else {
         let words = text(description).size(14).color(theme.muted);
         if hint {
@@ -517,19 +517,49 @@ pub fn call_panel(app: &App) -> Element<'_, Message> {
                 .align_y(Alignment::Center)
                 .into()
         } else {
-            words.align_x(Alignment::Center).width(Length::Fill).into()
+            words.into()
         }
     };
-    let line = container(words)
-        .align_x(Alignment::Center)
-        .width(Length::Fill)
-        .padding(Padding {
-            top: 16.0,
-            left: 16.0,
-            right: 16.0,
-            bottom: 0.0,
-        })
-        .height(CONTROLS - CONTROLS_HEIGHT);
+    // Who is in the call, beside its line: the same count in a server's
+    // voice channel and in a DM's call.
+    let people = app.client.state().voice.participants.len();
+    let headcount: Element<'_, Message> = container(
+        row![
+            app.look().glyph(Icon::Users, 16, theme.secondary),
+            text(format!(
+                "{people} {}",
+                if people == 1 { "person" } else { "people" }
+            ))
+            .size(theme.type_size("small", 13.0))
+            .font(theme.font("small", crate::fonts::MEDIUM))
+            .color(theme.secondary),
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center),
+    )
+    .padding(Padding {
+        top: 3.0,
+        bottom: 3.0,
+        left: 8.0,
+        right: 8.0,
+    })
+    .style(move |_| rounded(theme.raised, 10))
+    .into();
+    let line = container(
+        row![headcount, words]
+            .spacing(10)
+            .align_y(Alignment::Center),
+    )
+    .align_x(Alignment::Center)
+    .align_y(Alignment::Center)
+    .width(Length::Fill)
+    .padding(Padding {
+        top: 16.0,
+        left: 16.0,
+        right: 16.0,
+        bottom: 0.0,
+    })
+    .height(CONTROLS - CONTROLS_HEIGHT);
     // The stage takes the height left between the line and the controls,
     // so the controls always sit under the tiles, whatever shows above.
     let stage: Element<'_, Message> = if full_shown(app) {
@@ -656,7 +686,9 @@ fn join_view(app: &App) -> Element<'_, Message> {
             .size(26)
             .font(crate::fonts::BOLD)
             .color(theme.text)
-            .wrapping(text::Wrapping::None),
+            .width(Length::Fill)
+            .align_x(Alignment::Center)
+            .wrapping(text::Wrapping::WordOrGlyph),
         text(voice_description(app))
             .color(theme.secondary)
             .align_x(Alignment::Center),
@@ -1177,7 +1209,7 @@ pub fn stream_viewers<'a>(
 }
 
 /// The call's controls under the stage: mute, deafen, the soundboard, the
-/// camera, share the screen, and leave.
+/// camera, fake deafen, share the screen, and leave.
 fn call_controls(app: &App) -> Element<'_, Message> {
     let theme = &app.theme;
     let voice = &app.client.state().voice;
@@ -1193,6 +1225,15 @@ fn call_controls(app: &App) -> Element<'_, Message> {
     };
     let mic_action = (ready && !speaking_blocked).then_some(Message::Call(Event::Mute));
     let when = |message: Message| ready.then_some(message);
+    // Discord calls only: other services are not told either way.
+    let can_fake = voice.room.as_deref().is_some_and(|room| {
+        yapfast_core::network::Network::of(room) == yapfast_core::network::Network::Discord
+    });
+    let fake_label = if voice.fake_deafened {
+        "Turn off fake deafen"
+    } else {
+        "Fake deafen: others see you deafened, you still hear"
+    };
     // A gel theme's call buttons are glossy gel buttons (as asked):
     // plain at rest, lit while on, the danger gel while muted and to leave.
     if crate::theme_art::has_gel(app.ctx()) {
@@ -1253,6 +1294,18 @@ fn call_controls(app: &App) -> Element<'_, Message> {
                 },
                 if on { GelTone::Lit } else { GelTone::Plain },
                 when(Message::Call(Event::Camera)),
+            ));
+        }
+        if can_fake {
+            row_of = row_of.extend(gel(
+                Icon::EyeOff,
+                fake_label,
+                if voice.fake_deafened {
+                    GelTone::Lit
+                } else {
+                    GelTone::Plain
+                },
+                when(Message::Call(Event::FakeDeafen)),
             ));
         }
         let sharing = voice.sharing.is_some();
@@ -1371,6 +1424,19 @@ fn call_controls(app: &App) -> Element<'_, Message> {
             },
             theme,
             when(Message::Call(Event::Camera)),
+        ));
+    }
+    if can_fake {
+        controls = controls.push(controls::round_button(
+            face(Icon::EyeOff),
+            fake_label,
+            if voice.fake_deafened {
+                faded(theme.live, 0.22)
+            } else {
+                theme.raised
+            },
+            theme,
+            when(Message::Call(Event::FakeDeafen)),
         ));
     }
     let sharing = voice.sharing.is_some();

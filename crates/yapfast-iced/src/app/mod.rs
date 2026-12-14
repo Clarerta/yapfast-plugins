@@ -453,7 +453,12 @@ impl App {
         crate::timeline::keys::follow_press(self);
         crate::sidebar::tree::follow_press(self);
         let task = self.handle_message(message);
-        let task = Task::batch([task, self.settle(), crate::call::fit_screen(self)]);
+        let task = Task::batch([
+            task,
+            self.settle(),
+            crate::call::fit_screen(self),
+            crate::call::overlay::follow(self),
+        ]);
         if let Some(top) = top {
             self.focus_backstop(top);
         }

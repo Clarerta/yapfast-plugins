@@ -49,6 +49,8 @@ pub struct Channels {
     pub(super) aside: Option<OpenChannel>,
     /// Newest last.
     pub(super) recent: Vec<OpenChannel>,
+    /// What deleted messages and earlier versions the person asked to keep.
+    pub(super) log: super::MessageLog,
     pub(super) previews: SharedPreviews,
     /// Who is typing in each channel, by user id, with their name and until when.
     pub(super) typing: HashMap<String, HashMap<String, (String, Instant)>>,
@@ -103,14 +105,88 @@ impl Channels {
         }
     }
 
+    pub(super) fn take_in(&mut self, channel: &mut OpenChannel) {
+        if !self.log.enabled() {
+            channel.drop_log();
+            return;
+        }
+        channel.keep_deleted = true;
+        let entries = self.log.entries_for(&channel.channel);
+        channel.merge_log(entries);
+    }
+
     /// Applies a live event to the closed channels. Each keeps only its
     /// newest messages, as on closing; a busy one would otherwise grow for
     /// the whole session.
     pub(super) fn follow(&mut self, event: &Live) {
+        let keep_deleted = self.log.enabled();
         for kept in &mut self.recent {
+            kept.keep_deleted = keep_deleted;
             if kept.live(event) {
                 kept.trim();
             }
+        }
+    }
+
+    /// Takes the log's settings from Settings; the channels shown follow
+    /// them from now on.
+    pub(super) fn set_log(&mut self, settings: crate::chat::MessageLogSettings) {
+        if !self.log.set_settings(settings) {
+            return;
+        }
+        let enabled = self.log.enabled();
+        for channel in self
+            .open
+            .iter_mut()
+            .chain(&mut self.aside)
+            .chain(&mut self.recent)
+        {
+            if enabled {
+                channel.keep_deleted = true;
+            } else {
+                channel.drop_log();
+            }
+        }
+    }
+
+    /// Records a message, an edit or a deletion for the log, before the
+    /// channels apply it and let the deleted message go.
+    pub(super) fn log_event(&mut self, event: &Live) {
+        match event {
+            Live::Created(message) => self.log.remember(message),
+            Live::Updated(message) => {
+                let order = message.order();
+                let old = self
+                    .open
+                    .iter()
+                    .chain(&self.aside)
+                    .chain(&self.recent)
+                    .find(|kept| kept.channel == message.channel_id)
+                    .and_then(|kept| kept.message(order))
+                    .cloned()
+                    .or_else(|| self.log.known(order).cloned());
+                if let Some(old) = old {
+                    self.log.edited(old, message);
+                } else {
+                    self.log.remember(message);
+                }
+            }
+            Live::Deleted { channel, id } => {
+                let order = id.parse().unwrap_or_default();
+                let message = self
+                    .open
+                    .iter()
+                    .chain(&self.aside)
+                    .chain(&self.recent)
+                    .find(|kept| &kept.channel == channel)
+                    .and_then(|kept| kept.message(order))
+                    .cloned()
+                    .or_else(|| self.log.known(order).cloned());
+                if let Some(message) = message {
+                    self.log.deleted(channel, message);
+                }
+            }
+            _ => {}
         }
     }
 
@@ -137,6 +213,17 @@ impl Channels {
         {
             save(channel.take_changes());
         }
+        self.save_log();
+    }
+
+    /// Puts the message log's changed channels on disk, off the async
+    /// threads.
+    pub(super) fn save_log(&mut self) {
+        for (channel, entries) in self.log.take_dirty() {
+            tokio::task::spawn_blocking(move || {
+                yapfast_discord::cache::save_log(&channel, entries);
+            });
+        }
     }
 
     pub(super) fn reopen(&mut self, room: &str) -> Option<OpenChannel> {
@@ -153,6 +240,28 @@ impl Channels {
             .chain(&mut self.aside)
             .chain(&mut self.recent)
             .find(|channel| channel.room == room)
+    }
+
+    /// Forgets what the log kept of `order` in `room`, in the channel and on
+    /// disk; whether anything went.
+    pub(super) fn forget(&mut self, room: &str, order: u64) -> bool {
+        let mut channel = None;
+        let mut changed = false;
+        for kept in self
+            .open
+            .iter_mut()
+            .chain(&mut self.aside)
+            .chain(&mut self.recent)
+        {
+            if kept.room == room {
+                channel = Some(kept.channel.clone());
+                changed |= kept.forget(order);
+            }
+        }
+        if let Some(channel) = channel {
+            changed |= self.log.forget(&channel, order);
+        }
+        changed
     }
 
     /// The open channel, or the thread beside it, if it's `room`.

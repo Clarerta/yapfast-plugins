@@ -2,11 +2,14 @@
 
 The call's views and what they do are in `call/`.
 
-- A voice channel this account isn't in shows its name, who is there and
-  Join voice (Switch voice channel while in another call), or why it can't
-  be joined. A click on the channel in the sidebar joins it without
-  showing it, as Discord's client does; a second click, or the dock's
-  channel line, shows the call.
+- A voice channel this account isn't in shows its name (wrapped, not cut,
+  over as many lines as it needs), who is there and Join voice (Switch
+  voice channel while in another call), or why it can't be joined. A click
+  on the channel in the sidebar joins it without showing it, as Discord's
+  client does; a second click, or the dock's channel line, shows the call.
+- The line over the stage, in a voice channel and in a DM's call, counts
+  who is in the call beside what it says of it, and the hint's close
+  button stays beside it.
 - The stage (`call/stage/`; `layout.rs` places the tiles with no window
   in it)
   lays the tiles out in a grid, or one large with the rest in a row under

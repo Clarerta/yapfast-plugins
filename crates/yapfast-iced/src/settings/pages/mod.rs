@@ -76,6 +76,9 @@ pub enum Pref {
     MultipleWindows(bool),
     DeveloperMode(bool),
     ShowHiddenChannels(bool),
+    MessageLog(bool),
+    MessageLogOwn(bool),
+    MessageLogBots(bool),
     SyncReads(bool),
     ShowIdle(bool),
     HideBlocked(bool),
@@ -344,6 +347,24 @@ impl Settings {
                 prefs.show_hidden_channels = on;
                 cx.keep("show_hidden_channels", on);
                 cx.dispatch(Action::ShowHiddenChannels(on));
+            }
+            Pref::MessageLog(on) => {
+                prefs.message_log = Some(on);
+                let settings = prefs.message_log_settings();
+                cx.keep("message_log", on);
+                cx.dispatch(Action::MessageLog(settings));
+            }
+            Pref::MessageLogOwn(on) => {
+                prefs.message_log_own = Some(on);
+                let settings = prefs.message_log_settings();
+                cx.keep("message_log_own", on);
+                cx.dispatch(Action::MessageLog(settings));
+            }
+            Pref::MessageLogBots(on) => {
+                prefs.message_log_bots = Some(on);
+                let settings = prefs.message_log_settings();
+                cx.keep("message_log_bots", on);
+                cx.dispatch(Action::MessageLog(settings));
             }
             Pref::SyncReads(on) => {
                 prefs.sync_discord_reads = Some(on);

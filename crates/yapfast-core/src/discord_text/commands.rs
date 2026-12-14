@@ -32,6 +32,15 @@ pub fn command(
         send_poll(discord, room, poll, events);
         return;
     }
+    if let Command::Discord(DiscordCommand::ForgetHistory { room, order }) = &command {
+        if channels.forget(room, *order) {
+            channels.save_log();
+            if let (Ok(discord), Some(channel)) = (discord, channels.shown_mut(room)) {
+                publish(channel, discord, done, events);
+            }
+        }
+        return;
+    }
     if let Command::Discord(DiscordCommand::DismissEphemeral { room, item }) = &command {
         if let (Ok(discord), Some(channel)) = (discord, channels.shown_mut(room))
             && channel.dismiss(item)
@@ -207,6 +216,7 @@ pub fn command(
         // Shown at once as it was kept. Its latest page loads again only
         // when it may have missed live events since it closed.
         if let Some(mut channel) = channels.reopen(&room) {
+            channels.take_in(&mut channel);
             discord.view(&channel.guild, Some(&channel.channel));
             if !channel.synced {
                 channel.refresh(discord, done);
@@ -235,6 +245,7 @@ pub fn command(
         match OpenChannel::open(discord, &room, false, done, channels.previews.clone()) {
             // The member list follows as Live::Members.
             Some(mut channel) => {
+                channels.take_in(&mut channel);
                 // Shown at once as it was kept on disk, while the latest page loads.
                 if channel.loaded {
                     publish(&mut channel, discord, done, events);
@@ -441,6 +452,7 @@ fn aside(
         });
         return;
     };
+    channels.take_in(&mut channel);
     if channel.loaded {
         publish(&mut channel, discord, done, events);
     }
@@ -805,6 +817,12 @@ pub fn live(
             channels.typing_changed(&room, events);
         }
     }
+    // The log takes the message before the channels apply the deletion and
+    // let it go.
+    if let Ok(event) = &event {
+        channels.log_event(event);
+    }
+    let keep_deleted = channels.log.enabled();
     match &event {
         Ok(event) => channels.follow(event),
         // Behind on live events, the kept channels load again when opened.
@@ -812,6 +830,7 @@ pub fn live(
     }
     // The thread beside the open channel follows as it does.
     if let Some(aside) = channels.aside.as_mut() {
+        aside.keep_deleted = keep_deleted;
         match &event {
             Ok(Live::Members { .. }) => {
                 if aside.names_changed(discord) {
@@ -829,6 +848,7 @@ pub fn live(
     let Some(channel) = channels.open.as_mut() else {
         return;
     };
+    channel.keep_deleted = keep_deleted;
     match event {
         Ok(Live::Members {
             channel: id,

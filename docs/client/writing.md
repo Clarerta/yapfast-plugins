@@ -190,10 +190,15 @@ the dimmed window: its title, then its parts in order (Markdown to read,
 a line or a paragraph to write, a select menu with its dropdown, radio
 buttons, checkboxes, a checkbox of its own, files to upload with Choose
 files and each file's Remove, or a note for a part Yapfast can't fill),
-why it failed, and Cancel and Submit ("Submitting…" while Discord
-answers). Escape, Cancel or a click outside closes it. What it holds is
-the core's; the window keeps only the paragraphs' editors and the text to
-read laid out, and lets go of them as it closes.
+each with the app's own label (starred when required), its description
+under it, and the hint the app writes for the field — a line's or a
+paragraph's placeholder, a select menu's prompt — why it failed, and
+Cancel and Submit ("Submitting…" while Discord
+answers). The whole form scrolls in its dialog when it is taller than the
+window, so its errors and Submit stay reachable. Escape, Cancel or a click
+outside closes it. What it holds is the core's; the window keeps only the
+paragraphs' editors and the text to read laid out, and lets go of them as
+it closes.
 
 A message's menu has Apps after Pin message where the room's apps have
 message commands: a submenu of them by name with their app's under it,

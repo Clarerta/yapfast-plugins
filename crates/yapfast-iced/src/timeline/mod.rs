@@ -365,6 +365,8 @@ pub enum Event {
     Reveal(Arc<str>, usize),
     /// A long message's Show more or Show less, by its item.
     Unfold(Arc<str>),
+    /// A message's earlier versions, shown under it or folded, by its item.
+    Edits(Arc<str>),
     /// A blocked person's message, shown when asked for, by its item.
     ShowBlocked(Arc<str>),
     /// The pointer came onto or left a message, by its item.
@@ -452,6 +454,13 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         }
         Event::Reveal(item, attachment) => reveal(app, &item, attachment),
         Event::Unfold(item) => unfold(app, &item),
+        Event::Edits(item) => {
+            let key = format!("edits:/{item}");
+            if !app.timeline.revealed.remove(&key) {
+                app.timeline.revealed.insert(key);
+            }
+            Task::none()
+        }
         Event::ShowBlocked(item) => {
             app.timeline
                 .revealed

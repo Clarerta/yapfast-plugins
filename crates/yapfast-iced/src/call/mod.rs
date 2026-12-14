@@ -12,6 +12,7 @@
 //!   ringing elsewhere, and the question before switching calls;
 //! - `corner.rs`, the stream or camera kept in a corner while the call is
 //!   off screen, and the large tile full screen;
+//! - `overlay.rs`, who's speaking, over the game, in a window of its own;
 //! - `popout.rs`, a tile popped out into a window of its own.
 //!
 //! The tiles are the kit's [`crate::tile`]; a frame is drawn by
@@ -21,6 +22,7 @@ pub mod corner;
 pub mod details;
 pub mod dm;
 pub mod dock;
+pub mod overlay;
 pub mod popout;
 pub(crate) mod popups;
 pub mod stage;
@@ -91,6 +93,9 @@ pub struct Call {
     /// Its grip is held, and where the pointer took it: the corner picture
     /// is resized while it is.
     pub resize: Option<Resize>,
+    /// A DM call panel's bottom edge is held: the panel is resized while
+    /// it is.
+    pub panel: Option<PanelResize>,
     /// The call was connected as the window last looked: it unmutes or
     /// deafens on joining once.
     pub ready: bool,
@@ -116,6 +121,12 @@ pub struct Call {
     pub screen: Option<(iced::window::Id, bool)>,
     /// The tiles popped out, each in a window of its own.
     pub popouts: Vec<popout::Popout>,
+    /// The voice overlay's window over the game, the corner it draws from,
+    /// and whether it is being moved.
+    pub overlay: Option<overlay::State>,
+    /// Who spoke in the overlay and when they last did, in the order they
+    /// began: the overlay keeps each in place while they talk.
+    pub overlay_order: std::cell::RefCell<Vec<(String, std::time::Instant)>>,
 }
 
 /// The corner picture's grip held: where the pointer took it, and how wide
@@ -124,6 +135,14 @@ pub struct Call {
 pub struct Resize {
     pub from: Point,
     pub width: f32,
+}
+
+/// A DM call panel's bottom edge held: where the pointer took it down the
+/// window, and how tall the panel was then, which the drag adds to.
+#[derive(Clone, Copy, Debug)]
+pub struct PanelResize {
+    pub from: f32,
+    pub height: f32,
 }
 
 /// What opens from a control, above it.
@@ -148,6 +167,8 @@ pub enum Event {
     SetRegion(String, String),
     Mute,
     Deafen,
+    /// Others see this account deafened while it still hears.
+    FakeDeafen,
     Camera,
     /// The dock's noise suppression, off or back on.
     Noise,
@@ -244,6 +265,10 @@ pub enum Event {
     Grab,
     DragTo(Point),
     Drop,
+    /// A DM call panel's bottom edge pressed, to make it taller or
+    /// shorter; a double click on it gives the panel its own height back.
+    PanelGrab,
+    PanelReset,
 }
 
 /// Whether the call's strip of members under a large tile is hidden.
@@ -278,6 +303,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         }
         Event::Mute => Action::Voice(Command::Mute(!voice.muted)),
         Event::Deafen => Action::Voice(Command::Deafen(!voice.deafened)),
+        Event::FakeDeafen => Action::Voice(Command::FakeDeafen),
         // A click while the camera starts cancels it.
         Event::Camera => Action::Voice(Command::Video(
             voice.camera_phase == voice::CameraPhase::Off,
@@ -506,7 +532,25 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             }
             return Task::none();
         }
+        Event::PanelGrab => {
+            let from = app.pressed.get().y;
+            let height = crate::call::dm::panel_height(app);
+            app.call.panel = Some(PanelResize { from, height });
+            return Task::none();
+        }
+        Event::PanelReset => {
+            app.call.panel = None;
+            app.layout.dm_call_height = None;
+            crate::layout::store(app.client.root(), "dm_call_height", None::<f32>);
+            crate::call::stage::place_videos(app);
+            return Task::none();
+        }
         Event::DragTo(at) => {
+            if let Some(panel) = app.call.panel {
+                let wanted = panel.height + at.y - panel.from;
+                app.layout.dm_call_height = Some(crate::call::dm::fit_height(app, wanted));
+                return Task::none();
+            }
             if app.call.resize.is_some() {
                 crate::call::corner::resize_to(app, at);
                 return Task::none();
@@ -525,6 +569,15 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             return Task::none();
         }
         Event::Drop => {
+            if app.call.panel.take().is_some() {
+                crate::layout::store(
+                    app.client.root(),
+                    "dm_call_height",
+                    app.layout.dm_call_height,
+                );
+                crate::call::stage::place_videos(app);
+                return Task::none();
+            }
             if app.call.resize.is_some() {
                 crate::call::corner::let_go(app);
                 return Task::none();

@@ -196,14 +196,7 @@ impl<'a> View<'a> {
                 "This form has a part Yapfast can't fill yet. Use it in Discord.",
             ));
         }
-        let mut body = column![
-            head,
-            scroll_view(fields)
-                .height(Length::Shrink)
-                .style(scrollbar(theme)),
-        ]
-        .spacing(20)
-        .padding(20);
+        let mut body = column![head, fields].spacing(20);
         if let Some(error) = &modal.error {
             body = body.push(crate::form::error(theme, error.as_str()));
         }
@@ -222,7 +215,13 @@ impl<'a> View<'a> {
             .spacing(8),
         );
         let width = WIDTH.min(self.cx.look.window.width - 40.0);
-        let body = container(body).max_height(self.cx.look.window.height - 48.0);
+        // The whole form scrolls in the dialog, so a form taller than the
+        // window still reaches its Submit: a scroll view that only took
+        // the window's height in its fields left the errors and buttons
+        // below the frame.
+        let body = scroll_view(body.padding(20))
+            .width(Length::Fill)
+            .style(scrollbar(theme));
         Some(dialog(
             theme,
             body.into(),
@@ -330,7 +329,9 @@ impl<'a> View<'a> {
                             theme.token_colour("selection", theme.selection),
                             theme.accent,
                         );
+                        let hint = theme.token_colour("placeholder", theme.muted);
                         let editor = text_editor(content)
+                            .placeholder(field.placeholder.as_str())
                             .height(PARAGRAPH)
                             .size(15)
                             .padding([8, 10])
@@ -346,7 +347,7 @@ impl<'a> View<'a> {
                                     },
                                     radius: 6.0.into(),
                                 },
-                                placeholder: ink,
+                                placeholder: hint,
                                 value: ink,
                                 selection,
                             });

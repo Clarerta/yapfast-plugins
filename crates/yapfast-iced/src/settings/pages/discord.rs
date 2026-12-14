@@ -58,6 +58,24 @@ impl<'a> Page<'a> {
             Pref::ShowHiddenChannels,
         ));
         parts.push(self.flip(
+            "Keep a log of deleted and edited messages",
+            "Deleted messages stay in the timeline marked (deleted), and (edited) opens the versions before. The log is encrypted like the rest of the Discord cache and keeps 30 days.",
+            prefs.message_log.unwrap_or(true),
+            Pref::MessageLog,
+        ));
+        parts.push(self.flip(
+            "Leave my own messages out of the log",
+            "Your deletions and edits won't be kept, as with the mods for Discord's own client.",
+            prefs.message_log_own.unwrap_or(false),
+            Pref::MessageLogOwn,
+        ));
+        parts.push(self.flip(
+            "Leave bots out of the log",
+            "Bots' and webhooks' deleted messages and edits aren't kept.",
+            prefs.message_log_bots.unwrap_or(false),
+            Pref::MessageLogBots,
+        ));
+        parts.push(self.flip(
             "Mark messages read on Discord",
             "Channels you read in Yapfast show as read in the Discord apps too.",
             prefs.sync_discord_reads.unwrap_or(true),

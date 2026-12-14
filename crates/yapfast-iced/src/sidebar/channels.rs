@@ -876,7 +876,14 @@ impl<'a> super::View<'a> {
             })
             .collect();
         if call {
-            listed.sort_by_key(|(live, _)| live.unwrap_or(usize::MAX));
+            // Those sharing their screen lead, as before the call was
+            // joined; each group keeps the call's order.
+            listed.sort_by_key(|(live, person)| {
+                let streaming = live.map_or(person.streaming, |place| {
+                    voice.participants[place].streaming
+                });
+                (!streaming, live.unwrap_or(usize::MAX))
+            });
         }
         for (live, person) in listed {
             let live = live.map(|place| &voice.participants[place]);
@@ -1090,24 +1097,38 @@ impl<'a> super::View<'a> {
         }
         if let Some(limit) = limit {
             face = face.push(limit_pill(theme, room.people.len(), limit.get()));
-        } else if room.voice
-            && let Some(meta) = list.map(|rows| &rows.meta)
-            && !meta.voice.is_empty()
-        {
-            let count = room.people.len().to_string();
-            let words = yapfast_core::themes::chrome::fill(&meta.voice, &[("n", count.as_str())]);
-            let meta_role = meta
-                .font
-                .map_or("small", yapfast_core::themes::lists::FontRole::name);
-            face = face.push(
-                text(words)
-                    .size(
-                        meta.size
-                            .unwrap_or_else(|| theme.type_size(meta_role, 11.0)),
-                    )
-                    .font(theme.font(meta_role, crate::fonts::REGULAR))
-                    .color(meta.colour.map(crate::themes::argb).unwrap_or(theme.muted)),
-            );
+        } else if room.voice && !room.selected && !room.locked && room.badge.is_empty() {
+            // A theme may write its own count; otherwise the row still
+            // says how many are in the channel, as the card does. As with
+            // the limit pill, the open channel's call shows it instead,
+            // and a channel this account may not connect to says nothing.
+            if let Some(meta) = list
+                .map(|rows| &rows.meta)
+                .filter(|meta| !meta.voice.is_empty())
+            {
+                let count = room.people.len().to_string();
+                let words =
+                    yapfast_core::themes::chrome::fill(&meta.voice, &[("n", count.as_str())]);
+                let meta_role = meta
+                    .font
+                    .map_or("small", yapfast_core::themes::lists::FontRole::name);
+                face = face.push(
+                    text(words)
+                        .size(
+                            meta.size
+                                .unwrap_or_else(|| theme.type_size(meta_role, 11.0)),
+                        )
+                        .font(theme.font(meta_role, crate::fonts::REGULAR))
+                        .color(meta.colour.map(crate::themes::argb).unwrap_or(theme.muted)),
+                );
+            } else if !room.people.is_empty() {
+                face = face.push(
+                    text(room.people.len().to_string())
+                        .size(theme.type_size("small", 11.0))
+                        .font(theme.font("small", REGULAR))
+                        .color(theme.muted),
+                );
+            }
         }
         if !room.badge.is_empty() {
             let badge = list.map(|rows| rows.meta.badge).unwrap_or_default();

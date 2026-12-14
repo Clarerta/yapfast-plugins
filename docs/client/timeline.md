@@ -56,7 +56,10 @@ while a timeline shows), so today's become yesterday's. A new day's date and the
 message that mentions this account (or replies to its message, while new)
 is tinted marigold with an edge. The first row holds the history's edge:
 "Earlier messages" (loading, or failed with a retry), the conversation's
-start, or Discord's welcome at a server channel's start. Until a
+start, or Discord's welcome at a server channel's start. A channel Discord
+hides shows a lockscreen there instead: a lock, the kind of channel, the
+day its snowflake says it was made, and any slowmode or age restriction
+Discord still sent, without asking for messages Discord would refuse. Until a
 conversation's first messages come, rows the shape of messages hold its
 place in the main timeline and the thread beside it. The skeleton fades
 out as the history appears. A short history is held down over the composer

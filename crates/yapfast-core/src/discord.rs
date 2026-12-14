@@ -251,13 +251,59 @@ fn voice_started(snapshot: &Snapshot, channel: &str) -> Option<u64> {
 /// Who is in a voice channel or DM call.
 #[cfg(feature = "discord")]
 fn in_voice(snapshot: &Snapshot, channel: &str) -> Vec<VoicePerson> {
-    snapshot
+    let mut people: Vec<VoicePerson> = snapshot
         .voice
         .get(channel)
         .into_iter()
         .flatten()
         .map(voice_person)
-        .collect()
+        .collect();
+    streamers_first(&mut people);
+    people
+}
+
+/// Those sharing their screen go to the top of a call's list. The sort is
+/// stable, so each group keeps the order Discord gave it.
+#[cfg(feature = "discord")]
+fn streamers_first(people: &mut [VoicePerson]) {
+    people.sort_by_key(|person| !person.streaming);
+}
+
+#[cfg(all(test, feature = "discord"))]
+mod streamer_order_tests {
+    use super::*;
+
+    fn person(name: &str, streaming: bool) -> VoicePerson {
+        VoicePerson {
+            id: name.into(),
+            name: name.into(),
+            avatar: None,
+            muted: false,
+            deafened: false,
+            server_muted: false,
+            speaking_blocked: false,
+            server_deafened: false,
+            streaming,
+            video: false,
+            elsewhere: false,
+            joined: None,
+            style: None,
+            tag: None,
+        }
+    }
+
+    #[test]
+    fn those_sharing_their_screen_lead_the_call() {
+        let mut people = vec![
+            person("ann", false),
+            person("bob", true),
+            person("cy", false),
+            person("di", true),
+        ];
+        streamers_first(&mut people);
+        let names: Vec<&str> = people.iter().map(|person| person.name.as_str()).collect();
+        assert_eq!(names, ["bob", "di", "ann", "cy"]);
+    }
 }
 
 #[cfg(feature = "discord")]

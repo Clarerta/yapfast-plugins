@@ -75,7 +75,8 @@ fn locked_channels_show_without_asking_for_their_messages() {
         [Effect::Backend(Command::CloseRoom)]
     ));
     assert!(app.state.room_ready);
-    assert!(app.state.notice.is_some());
+    // The timeline draws the lockscreen; no notice banner repeats it.
+    assert!(app.state.notice.is_none());
 }
 
 #[test]

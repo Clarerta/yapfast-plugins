@@ -759,6 +759,46 @@ impl Application {
             .collect()
     }
 
+    /// Marks every unread conversation read at once, in every server and DM,
+    /// as the rail's Read All tile asks, as Vencord's ReadAllNotificationsButton
+    /// does for Discord's client.
+    pub(super) fn mark_all_read(&mut self) -> Vec<Effect> {
+        let mut rooms: Vec<String> = Vec::new();
+        for server in &self.state.servers {
+            rooms.extend(
+                self.state
+                    .unread_channels(&server.id)
+                    .map(|room| room.id.clone()),
+            );
+        }
+        // DMs, and whatever else is listed unread outside a server.
+        rooms.extend(
+            self.state
+                .rooms
+                .iter()
+                .filter(|room| room.unread > 0 || room.mentions > 0)
+                .map(|room| room.id.clone()),
+        );
+        rooms.sort();
+        rooms.dedup();
+        if rooms
+            .iter()
+            .any(|room| self.state.selected.as_deref() == Some(room.as_str()))
+        {
+            self.state.caught_up = true;
+        }
+        // The inbox's messages of a room read go: those it has next time
+        // are new.
+        for room in &rooms {
+            self.state.unreads.remove(room);
+        }
+        let sync = self.state.sync_discord_reads;
+        rooms
+            .into_iter()
+            .map(|room| Effect::Backend(Command::MarkRead { room, sync }))
+            .collect()
+    }
+
     /// Adds or removes one Discord reference in the account's Favorites.
     pub(super) fn favorite_channel(&self, room: String, favorite: bool) -> Vec<Effect> {
         let choice = if favorite {
@@ -1101,10 +1141,9 @@ impl Application {
             effects.extend(self.mark_discord_read());
         } else if locked {
             // Discord would refuse its messages, and refusals count against
-            // the account, so Yapfast doesn't ask.
+            // the account, so Yapfast doesn't ask. The timeline draws the
+            // lockscreen instead of a notice.
             self.state.room_ready = true;
-            self.state.notice =
-                Some("Your roles on this Discord server don't let you read this channel.".into());
             effects.push(Effect::Backend(Command::CloseRoom));
         } else {
             effects.push(Effect::Backend(Command::Open(id)));

@@ -104,7 +104,18 @@ impl<'a> Stage<'a> {
             .then_some(Slot::OwnScreen)
             .into_iter()
             .chain(self.streams().map(Slot::Stream))
-            .chain((0..self.participants.len()).map(Slot::Person))
+            .chain(self.people().into_iter().map(Slot::Person))
+    }
+
+    /// The people's tiles in the order they show: those sharing their screen
+    /// first, then the rest, each group in the call's order.
+    fn people(&self) -> Vec<usize> {
+        let mut order: Vec<usize> = (0..self.participants.len()).collect();
+        order.sort_by_key(|&person| {
+            let person = &self.participants[person];
+            !(person.streaming && !person.local)
+        });
+        order
     }
 
     /// What pops out of the tile `slot`, its menu's Pop Out: the screen
@@ -562,9 +573,9 @@ mod tests {
             [
                 Slot::OwnScreen,
                 Slot::Stream(2),
-                Slot::Person(0),
                 Slot::Person(1),
                 Slot::Person(2),
+                Slot::Person(0),
                 Slot::Person(3)
             ]
         );
@@ -572,7 +583,7 @@ mod tests {
         assert_eq!(stage.slot(&Focus::Stream("bo".into())), Some(1));
         assert_eq!(
             stage.slot(&Focus::Stream("ana".into())),
-            Some(3),
+            Some(2),
             "in her tile"
         );
         assert_eq!(stage.slot(&Focus::Stream("cy".into())), None);
@@ -582,6 +593,30 @@ mod tests {
             assert_eq!(stage.slot(&focus), Some(slot), "{focus:?}");
         }
         assert_eq!(stage.focus_at(6), None);
+    }
+
+    #[test]
+    fn those_sharing_their_screen_lead_the_people() {
+        let people = [
+            person("me", true, false, false),
+            person("ana", false, false, false),
+            person("bo", false, true, false),
+            person("cy", false, true, false),
+        ];
+        let stage = Stage {
+            participants: &people,
+            sharing: false,
+            out: &[],
+        };
+        assert_eq!(
+            stage.slots(),
+            [
+                Slot::Person(2),
+                Slot::Person(3),
+                Slot::Person(0),
+                Slot::Person(1)
+            ]
+        );
     }
 
     #[test]
@@ -599,7 +634,7 @@ mod tests {
         let cy = Focus::Person("cy".into());
         assert_eq!(stage.pip(Some(&cy), &["ana"]), Pip::Camera(2));
         assert_eq!(stage.pip(None, &["ana"]), Pip::Watched(1));
-        assert_eq!(stage.pip_slot(Pip::Watched(1)), Some(1));
+        assert_eq!(stage.pip_slot(Pip::Watched(1)), Some(0));
         assert_eq!(
             stage.pip(None, &["cy", "ana"]),
             Pip::Watched(1),
@@ -640,7 +675,7 @@ mod tests {
         let popped = stage.without(&out);
         assert_eq!(
             popped.slots(),
-            [Slot::Person(0), Slot::Person(1), Slot::Person(2)],
+            [Slot::Person(1), Slot::Person(2), Slot::Person(0)],
             "bo keeps his own tile without his stream's"
         );
         assert_eq!(popped.slot(&Focus::Person("cy".into())), None);

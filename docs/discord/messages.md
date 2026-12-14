@@ -8,11 +8,16 @@ channels. Channels the account's roles and channel overwrites keep it out of
 show greyed out with a lock, as in Discord; channels hidden from it appear the
 same way only with the "Show channels you can't access" setting, which is off
 by default. Discord sends a hidden channel with the `OBFUSCATED` flag
-(`1 << 17`) and its name and topic as `___hidden___`, so such a channel, or
-category, is named "No Access", as Discord's client names it, has no topic,
-and counts as hidden whatever its overwrites say. A hidden voice channel
-still lists who is in it, from the voice states Discord sends for every
-voice channel, as any voice channel does; a click on it joins nothing. Server text channels are listed under their Discord categories and
+(`1 << 17`), its name as `___hidden___`, and only `id`, `type`, `position`
+and `parent_id` left real; so such a channel, or category, is named
+"No Access", as Discord's client names it, has no topic, and counts as
+hidden whatever its overwrites say. Opening one draws a lockscreen in the
+timeline instead of asking Discord, which would refuse the messages: the
+lock, the kind of channel, the day its snowflake says it was made, and any
+slowmode or age restriction Discord still sent, with a note that Discord no
+longer shares its name, topic or permissions. A hidden voice channel still
+lists who is in it, from the voice states Discord sends for every voice
+channel, as any voice channel does; a click on it joins nothing. Server text channels are listed under their Discord categories and
 open in Yapfast's timeline. Clicking a category's heading collapses it, leaving
 the open channel, unread ones and voice channels with people in them, as in
 Discord; Yapfast remembers which categories are collapsed, per server. History

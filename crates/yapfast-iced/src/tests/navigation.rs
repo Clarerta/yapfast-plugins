@@ -1079,6 +1079,48 @@ fn a_capped_voice_channel_shows_its_limit_pill() {
     assert!(!shows(&app, "07"), "no pill on the open channel");
 }
 
+/// A channel Discord hides opens to its lockscreen: a lock, the little
+/// Discord still says of it, and why the rest is missing. Nothing asks for
+/// messages Discord would refuse.
+#[test]
+fn a_hidden_channel_opens_to_its_lockscreen() {
+    let (mut app, _folder) = preview();
+    change(&mut app, |state| {
+        let general = state
+            .rooms
+            .iter()
+            .find(|room| room.id == "general")
+            .expect("general");
+        let mut hidden = (**general).clone();
+        hidden.id = "discord:10:12".into();
+        hidden.name = "No Access".into();
+        hidden.locked = true;
+        hidden.slowmode = 30;
+        hidden.mark.age_restricted = true;
+        state.rooms.push(Arc::new(hidden));
+        let server = Arc::make_mut(&mut state.servers[0]);
+        server.channels.push("discord:10:12".into());
+    });
+    // Opened as a click does, which clears the last room's messages: the
+    // lockscreen stands in for a conversation, not over one.
+    app.client.dispatch(yapfast_core::application::Action::Open(
+        "discord:10:12".into(),
+    ));
+    let _ = app.sync();
+    assert_eq!(
+        app.client.state().selected.as_deref(),
+        Some("discord:10:12")
+    );
+    assert!(shows(&app, "This is a hidden text channel"));
+    assert!(shows(&app, "You cannot see the contents of this channel."));
+    assert!(shows(&app, "Slowmode: 30 seconds"));
+    assert!(shows(&app, "Age-restricted channel (NSFW)"));
+    assert!(shows(
+        &app,
+        "Discord no longer shares this channel's name, topic or permissions."
+    ));
+}
+
 /// A voice channel hidden from this account, listed with Show channels you
 /// can't access, shows who is in it under its lock, as other voice channels
 /// do, and a click on it joins nothing.

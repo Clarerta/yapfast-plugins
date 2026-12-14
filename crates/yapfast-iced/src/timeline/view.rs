@@ -9,7 +9,7 @@ use iced::{
     Alignment, Color, Element, Length, Padding,
     widget::{Space, button, column, container, mouse_area, row, stack, text},
 };
-use yapfast_core::chat::ChatMessage;
+use yapfast_core::chat::{ChatMessage, ChatRoom, MarkKind};
 
 use crate::{
     app::{Message, key},
@@ -914,6 +914,11 @@ fn message_placeholder(ink: Color) -> impl Fn(&mut iced::Renderer, iced::Rectang
 
 /// An empty conversation's opening; while it loads, a skeleton of rows.
 pub(super) fn conversation_start<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
+    // A channel Discord hides opens to what it still says of it, not to a
+    // welcome into a conversation this account may not read.
+    if let Some(room) = ctx.state.selected_room().filter(|room| room.locked) {
+        return hidden_channel(ctx, room);
+    }
     let edge = &ctx.lanes.timeline.edge;
     if ctx.state.selected.is_some() && !edge.ready {
         return messages_skeleton(ctx);
@@ -974,6 +979,99 @@ pub(super) fn conversation_start<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Me
         .height(Length::Fill)
         .align_y(Alignment::End)
         .into()
+}
+
+/// A channel Discord hides: a lock, the little it still says about it, and
+/// why the rest is missing. Reading it is impossible, so nothing here asks
+/// for its messages, and none of what Discord obfuscates is made up.
+fn hidden_channel<'a>(ctx: crate::ctx::Ctx<'a>, room: &ChatRoom) -> Element<'a, Message> {
+    let theme = ctx.look.theme;
+    let mut facts = column![]
+        .spacing(8)
+        .align_x(Alignment::Center)
+        .width(Length::Fill);
+    facts = facts.push(container(ctx.look.glyph(Icon::Lock, 64, theme.muted)).padding(12));
+    facts = facts.push(
+        text(format!("This is a hidden {} channel", hidden_kind(room)))
+            .size(theme.title_size(32.0))
+            .font(theme.font("headings", BOLD))
+            .color(theme.text),
+    );
+    facts = facts.push(
+        text("You cannot see the contents of this channel.")
+            .size(theme.type_size("body", 16.0))
+            .font(theme.font("body", REGULAR))
+            .color(theme.secondary),
+    );
+    // Discord nulls most of an obfuscated channel; show what survives.
+    if room.slowmode > 0 {
+        facts = facts.push(hidden_fact(
+            ctx,
+            format!("Slowmode: {}", crate::typing::length(room.slowmode)),
+        ));
+    }
+    if room.mark.age_restricted {
+        facts = facts.push(hidden_fact(ctx, "Age-restricted channel (NSFW)".to_owned()));
+    }
+    if let Some(created) = created_on(room) {
+        facts = facts.push(hidden_fact(ctx, format!("Created on: {created}")));
+    }
+    let raised = theme.raised;
+    facts = facts.push(
+        container(
+            text("Discord no longer shares this channel's name, topic or permissions.")
+                .size(theme.type_size("small", 14.0))
+                .font(theme.font("body", REGULAR))
+                .color(theme.secondary),
+        )
+        .padding([10, 16])
+        .style(move |_| rounded(raised, 8)),
+    );
+    container(container(facts).max_width(520))
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .padding(24)
+        .center(Length::Fill)
+        .into()
+}
+
+/// A line of fact on a hidden channel's lockscreen.
+fn hidden_fact<'a>(ctx: crate::ctx::Ctx<'a>, words: String) -> Element<'a, Message> {
+    text(words)
+        .size(ctx.look.theme.type_size("body", 14.0))
+        .font(ctx.look.theme.font("body", REGULAR))
+        .color(ctx.look.theme.secondary)
+        .into()
+}
+
+/// What kind of channel `room` is, as Discord's types name it.
+fn hidden_kind(room: &ChatRoom) -> &'static str {
+    if room.parent.is_some() {
+        return "thread";
+    }
+    if room.voice {
+        return if room.mark.kind == MarkKind::Stage {
+            "stage"
+        } else {
+            "voice"
+        };
+    }
+    match room.mark.kind {
+        MarkKind::Announcement => "announcement",
+        MarkKind::Media => "media",
+        MarkKind::Rules => "rules",
+        _ if room.forum => "forum",
+        _ => "text",
+    }
+}
+
+/// The day a channel was made, from its snowflake; none for an id that
+/// isn't one.
+fn created_on(room: &ChatRoom) -> Option<String> {
+    let (_, channel) = yapfast_core::discord::parse_room(&room.id)?;
+    let id: u64 = channel.parse().ok().filter(|id| *id > 0)?;
+    let day = yapfast_core::clock::day(yapfast_core::discord::snowflake_ms(id) / 1000);
+    (!day.is_empty()).then_some(day)
 }
 
 /// Whether the first unread message is older than every loaded one, by

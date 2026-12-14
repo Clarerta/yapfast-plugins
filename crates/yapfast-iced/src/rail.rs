@@ -1,6 +1,6 @@
 //! The server rail down the window's left, with its Discord look: the DM
-//! home (the app's logo), a line, the DMs with unread messages, then each
-//! server and folder, then the tile that adds a server. Each
+//! home (the app's logo), the Read All tile, a line, the DMs with unread
+//! messages, then each server and folder, then the tile that adds a server. Each
 //! tile has its pill at the rail's edge (tall while open, half under the
 //! pointer, a dot while unread), its mentions in a red badge, a speaker
 //! when people are in its voice channels (green while this account is in
@@ -140,8 +140,9 @@ const BELOW: f32 = 4.0;
 /// The room over the home tile, so it starts a tile's gap under the
 /// window's top or the title bar, as the gaps between the tiles.
 const TOP: f32 = GAP;
-/// Where the servers' list starts: under the home tile and its line.
-const LIST_TOP: f32 = TOP + TILE + 2.0 * GAP + 1.0;
+/// Where the servers' list starts: under the home tile, the Read All tile
+/// and the line.
+const LIST_TOP: f32 = TOP + 2.0 * TILE + 3.0 * GAP + 1.0;
 const DROP_EDGE: f32 = 6.0;
 /// How opaque the dragged tile's face is.
 const DRAGGED: f32 = 0.5;
@@ -180,6 +181,9 @@ pub enum Event {
     /// A middle click on a server or a folder marks it all read, as its
     /// menu's Mark as read does.
     MarkRead(String),
+    /// The Read All tile under the home tile: every unread conversation is
+    /// marked read at once.
+    ReadAll,
 }
 
 /// The DM home's marks.
@@ -921,6 +925,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             return crate::place_menus::open_place_menu(app, &id, at, false);
         }
         Event::MarkRead(id) => app.client.dispatch(Action::MarkRead(id)),
+        Event::ReadAll => app.client.dispatch(Action::MarkAllRead),
     }
     app.sync()
 }
@@ -1157,7 +1162,7 @@ impl<'a> View<'a> {
             }
             None => {
                 let line = container(bar(theme.outline, 32, 1)).center_x(rail_width);
-                column![self.home_tile(), line, list]
+                column![self.home_tile(), self.read_all_tile(), line, list]
                     .spacing(GAP)
                     .width(rail_width)
             }
@@ -1627,6 +1632,18 @@ impl<'a> View<'a> {
         ))
         .height(height + self.label_height())
         .into()
+    }
+
+    /// Read All, under the home tile as Vencord's ReadAllNotificationsButton
+    /// sits under Discord's logo: one press marks every unread conversation
+    /// read, in every server and DM.
+    fn read_all_tile(self) -> Element<'a, Message> {
+        self.action_tile(
+            "read-all",
+            Icon::CheckDouble,
+            "Read all",
+            Message::Rail(Event::ReadAll),
+        )
     }
 
     /// A tile with one of the icons on the raised ground, in the accent;

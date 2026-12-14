@@ -243,9 +243,9 @@ pub fn countdown(ms: u64) -> String {
     }
 }
 
-/// How often a slowmode lets members send, as Discord's tooltip says it:
-/// "Slowmode is enabled. Members can send one message every 30 seconds."
-pub fn every(slowmode: u32) -> String {
+/// How long a slowmode makes members wait between messages, such as
+/// `30 seconds` or `1 hour 30 minutes`.
+pub fn length(slowmode: u32) -> String {
     let (hours, minutes, seconds) = (slowmode / 3600, slowmode / 60 % 60, slowmode % 60);
     let unit = |count: u32, one: &str| {
         if count == 1 {
@@ -254,13 +254,6 @@ pub fn every(slowmode: u32) -> String {
             format!("{count} {one}s")
         }
     };
-    if hours == 0 && minutes == 0 {
-        // Only the seconds' line ends in a full stop in Discord's.
-        return format!(
-            "Slowmode is enabled. Members can send one message every {}.",
-            unit(seconds, "second")
-        );
-    }
     let mut parts = vec![];
     if hours > 0 {
         parts.push(unit(hours, "hour"));
@@ -271,10 +264,21 @@ pub fn every(slowmode: u32) -> String {
     if seconds > 0 {
         parts.push(unit(seconds, "second"));
     }
-    format!(
-        "Slowmode is enabled. Members can send one message every {}",
-        parts.join(" ")
-    )
+    if parts.is_empty() {
+        parts.push(unit(0, "second"));
+    }
+    parts.join(" ")
+}
+
+/// How often a slowmode lets members send, as Discord's tooltip says it:
+/// "Slowmode is enabled. Members can send one message every 30 seconds."
+pub fn every(slowmode: u32) -> String {
+    // Only the seconds' line ends in a full stop in Discord's.
+    let period = length(slowmode);
+    if slowmode < 60 {
+        return format!("Slowmode is enabled. Members can send one message every {period}.");
+    }
+    format!("Slowmode is enabled. Members can send one message every {period}")
 }
 
 /// A second's tick while the open channel's slowmode wait counts down, so

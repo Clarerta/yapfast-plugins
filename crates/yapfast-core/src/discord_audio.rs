@@ -47,13 +47,105 @@ pub struct Hearing {
 /// A soundboard sound playing: 48 kHz interleaved stereo, how far it has
 /// played, and its own volume.
 struct Playing {
-    samples: Vec<i16>,
+    samples: Arc<[i16]>,
     at: usize,
     volume: f32,
 }
 
 /// Sounds playing at once at most; another stops the oldest.
 const SOUNDS_AT_ONCE: usize = 8;
+
+/// Sounds sent through this account's microphone at once at most; another
+/// stops the oldest. Like [`Hearing`], it mixes sounds queued by the call.
+const OUTGOING_AT_ONCE: usize = 4;
+
+/// Soundboard sounds this account plays through its microphone, for sounds
+/// Discord's soundboard won't send without Nitro. They are mixed after the
+/// microphone's processing, so noise suppression, leveling and the voice gate
+/// leave them alone, and are kept only while they play.
+#[derive(Default)]
+pub struct Outgoing {
+    playing: Mutex<Vec<Playing>>,
+}
+
+impl Outgoing {
+    /// Queues `samples`, 48 kHz interleaved stereo, at `volume`.
+    pub fn play(&self, samples: Arc<[i16]>, volume: f32) {
+        let mut playing = self.playing.lock().unwrap();
+        if playing.len() == OUTGOING_AT_ONCE {
+            playing.remove(0);
+        }
+        playing.push(Playing {
+            samples,
+            at: 0,
+            volume,
+        });
+    }
+
+    /// Stops everything queued or playing.
+    pub fn clear(&self) {
+        self.playing.lock().unwrap().clear();
+    }
+
+    /// Mixes the next 10 ms of every sound into `out`, as mono full scale,
+    /// dropping those that ended, and says whether any was heard.
+    fn mono(&self, out: &mut [f32; BLOCK]) -> bool {
+        let mut playing = self.playing.lock().unwrap();
+        let mut any = false;
+        for sound in playing.iter_mut() {
+            let next = &sound.samples[sound.at.min(sound.samples.len())..];
+            let frames = (next.len() / 2).min(BLOCK);
+            for (at, sample) in out.iter_mut().take(frames).enumerate() {
+                let left = f32::from(next[at * 2]);
+                let right = f32::from(next[at * 2 + 1]);
+                *sample += (left + right) * 0.5 * sound.volume / 32768.0;
+            }
+            any = true;
+            sound.at += BLOCK * 2;
+        }
+        playing.retain(|sound| sound.at < sound.samples.len());
+        any
+    }
+
+    /// Mixes the next 10 ms of every sound into an interleaved microphone
+    /// block of `channels`, dropping those that ended, and says whether any
+    /// was heard.
+    fn into_raw(&self, out: &mut [i16], channels: usize) -> bool {
+        let mut playing = self.playing.lock().unwrap();
+        let mut any = false;
+        let channels = channels.max(1);
+        let frames = (out.len() / channels).min(BLOCK);
+        for sound in playing.iter_mut() {
+            let next = &sound.samples[sound.at.min(sound.samples.len())..];
+            let count = (next.len() / 2).min(frames);
+            for at in 0..count {
+                let left = f32::from(next[at * 2]) * sound.volume;
+                let right = f32::from(next[at * 2 + 1]) * sound.volume;
+                let base = at * channels;
+                if channels == 1 {
+                    out[base] = clamp_i16(f32::from(out[base]) + (left + right) * 0.5);
+                } else {
+                    out[base] = clamp_i16(f32::from(out[base]) + left);
+                    out[base + 1] = clamp_i16(f32::from(out[base + 1]) + right);
+                    for channel in 2..channels {
+                        out[base + channel] =
+                            clamp_i16(f32::from(out[base + channel]) + (left + right) * 0.5);
+                    }
+                }
+            }
+            any = true;
+            sound.at += BLOCK * 2;
+        }
+        playing.retain(|sound| sound.at < sound.samples.len());
+        any
+    }
+}
+
+fn clamp_i16(value: f32) -> i16 {
+    value
+        .round()
+        .clamp(f32::from(i16::MIN), f32::from(i16::MAX)) as i16
+}
 
 impl Hearing {
     pub fn new(ended: UnboundedSender<String>) -> Self {
@@ -81,6 +173,12 @@ impl Hearing {
     /// Plays a soundboard sound, 48 kHz interleaved stereo, at its own
     /// `volume` times the speakers'; not while deafened.
     pub fn play(&self, samples: Vec<i16>, volume: f32) {
+        self.play_shared(samples.into(), volume);
+    }
+
+    /// Plays a sound already kept in memory, sharing it with whatever else
+    /// sends or hears it.
+    pub fn play_shared(&self, samples: Arc<[i16]>, volume: f32) {
         if self.deafened.load(Ordering::Relaxed) {
             return;
         }
@@ -282,7 +380,22 @@ impl Gate {
     /// Takes the next 10 ms block, with its level and whether the suppressor
     /// takes it for speech, and returns the blocks to send: none while closed,
     /// and on opening, those kept from before too.
+    #[cfg(test)]
     fn block(&mut self, samples: &[f32; BLOCK], level: f32, speech: bool) -> &[[f32; BLOCK]] {
+        self.block_with(samples, None, level, speech)
+    }
+
+    /// [`Self::block`], with `sound` added to each block sent, as when a
+    /// soundboard sound goes out through the microphone. The gate hears only
+    /// the microphone, so the sound can't open it; while it's shut, only the
+    /// sound is sent, and the microphone stays out as it would alone.
+    fn block_with(
+        &mut self,
+        samples: &[f32; BLOCK],
+        sound: Option<&[f32; BLOCK]>,
+        level: f32,
+        speech: bool,
+    ) -> &[[f32; BLOCK]] {
         let was_open = self.is_open();
         self.heard = self.heard.saturating_add(1);
         let warm = self.heard > WARM_UP;
@@ -307,12 +420,21 @@ impl Gate {
                 self.before.pop_front();
             }
             self.before.push_back(*samples);
+            if let Some(sound) = sound {
+                self.sent.push(*sound);
+            }
             return &self.sent;
         }
         if !was_open {
             self.sent.extend(self.before.drain(..));
         }
-        self.sent.push(*samples);
+        let mut sent = *samples;
+        if let Some(sound) = sound {
+            for (value, extra) in sent.iter_mut().zip(sound.iter()) {
+                *value += extra;
+            }
+        }
+        self.sent.push(sent);
         &self.sent
     }
 
@@ -360,6 +482,7 @@ struct CaptureRequest {
     reverse: Reverse,
     out: Microphone,
     track: Track,
+    outgoing: Arc<Outgoing>,
     stop: Arc<AtomicBool>,
     talking: Arc<AtomicBool>,
     opened: mpsc::SyncSender<Result<()>>,
@@ -402,6 +525,7 @@ pub struct Capture {
     stop: Arc<AtomicBool>,
     talking: Arc<AtomicBool>,
     track: Track,
+    outgoing: Arc<Outgoing>,
 }
 
 impl Capture {
@@ -414,6 +538,7 @@ impl Capture {
 impl Drop for Capture {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
+        self.outgoing.clear();
         let _ = self.track.pause();
     }
 }
@@ -775,9 +900,16 @@ impl Processing {
     /// while the gate is shut, or in push-to-talk while the key is up. Push
     /// to talk and push to mute go by the key as the pair comes, and send
     /// both blocks or neither, so what's sent starts and ends with a whole
-    /// pair, as the call's 20 ms frames do. `lightly`, the suppressor does
-    /// only what it must, to catch up ([`Pace`]).
-    fn pair(&mut self, blocks: &mut [[i16; BLOCK]; PAIR], lightly: bool) -> &[[f32; BLOCK]] {
+    /// pair, as the call's 20 ms frames do. Sounds in `outgoing` are mixed
+    /// after the microphone's processing and sent even while the gate or a
+    /// push-to-talk key would hold the microphone back. `lightly`, the
+    /// suppressor does only what it must, to catch up ([`Pace`]).
+    fn pair(
+        &mut self,
+        blocks: &mut [[i16; BLOCK]; PAIR],
+        lightly: bool,
+        outgoing: Option<&Outgoing>,
+    ) -> &[[f32; BLOCK]] {
         let chosen = crate::noise::chosen();
         if self.denoiser.suppressor() != chosen {
             tracing::info!(?chosen, "Discord microphone switches noise suppression");
@@ -836,9 +968,24 @@ impl Processing {
             for value in samples.iter_mut() {
                 *value /= 32768.0;
             }
+            let mut sound = [0.0f32; BLOCK];
+            let heard_sound = outgoing.is_some_and(|outgoing| outgoing.mono(&mut sound));
             let sent = match talking {
-                Some(sending) => self.gate.pass(samples, sending),
-                None => self.gate.block(samples, level, speech),
+                // A held push-to-mute or push-to-talk key keeps the microphone
+                // out, but a soundboard sound still goes.
+                Some(false) if heard_sound => self.gate.pass(&sound, true),
+                Some(false) => self.gate.pass(samples, false),
+                Some(true) => {
+                    if heard_sound {
+                        for (value, extra) in samples.iter_mut().zip(sound.iter()) {
+                            *value += extra;
+                        }
+                    }
+                    self.gate.pass(samples, true)
+                }
+                None => self
+                    .gate
+                    .block_with(samples, heard_sound.then_some(&sound), level, speech),
             };
             *sent_by = sent.len();
             self.sent.extend_from_slice(sent);
@@ -892,9 +1039,21 @@ struct Raw {
 impl Raw {
     /// Takes a pair of 10 ms blocks, interleaved, and returns them to send
     /// as the keys say, or with the key up too for the mic test's
-    /// `preview`.
-    fn take(&mut self, pair: &[i16], preview: bool) -> Option<&[f32]> {
-        let sending = keys(&mut self.talk).unwrap_or(true) || preview;
+    /// `preview`. `sound`, when given, is mixed into the pair; if the keys
+    /// hold the microphone back, only the sound goes.
+    fn take(&mut self, pair: &mut [i16], preview: bool, sound: Option<&[i16]>) -> Option<&[f32]> {
+        let keyed = keys(&mut self.talk);
+        let sending = keyed.unwrap_or(true) || preview;
+        if let Some(sound) = sound {
+            if sending {
+                for (sample, extra) in pair.iter_mut().zip(sound.iter()) {
+                    *sample = clamp_i16(f32::from(*sample) + f32::from(*extra));
+                }
+            } else {
+                pair.copy_from_slice(sound);
+            }
+        }
+        let sending = sending || sound.is_some();
         self.pair(pair, sending, crate::volume::microphone())
     }
 
@@ -947,7 +1106,7 @@ fn measure(
             };
             processing.hear(block);
         }
-        processing.pair(&mut blocks, false);
+        processing.pair(&mut blocks, false, None);
         // Heard even in push to talk, or with the gate shut.
         if let Some(playback) = &playback
             && !shared.stop.load(Ordering::Relaxed)
@@ -990,7 +1149,7 @@ fn measure_raw(
             };
             boost(block, gain);
         }
-        let sending = raw.take(&pair, playback.is_some()).is_some();
+        let sending = raw.take(&mut pair, playback.is_some(), None).is_some();
         if let Some(playback) = &playback
             && !shared.stop.load(Ordering::Relaxed)
         {
@@ -1015,6 +1174,7 @@ pub fn capture(
     reverse: Reverse,
     out: Microphone,
     track: Track,
+    outgoing: Arc<Outgoing>,
 ) -> Result<Capture> {
     let (opened, result) = mpsc::sync_channel(1);
     let stop = Arc::new(AtomicBool::new(false));
@@ -1024,6 +1184,7 @@ pub fn capture(
         reverse,
         out,
         track: track.clone(),
+        outgoing: outgoing.clone(),
         stop: stop.clone(),
         talking: talking.clone(),
         opened,
@@ -1036,6 +1197,7 @@ pub fn capture(
         stop,
         talking,
         track,
+        outgoing,
     })
 }
 
@@ -1112,7 +1274,7 @@ impl CaptureRequest {
                     processing.hear(block);
                     *time = (read - reading, read);
                 }
-                let sent = processing.pair(&mut blocks, lightly);
+                let sent = processing.pair(&mut blocks, lightly, Some(&self.outgoing));
                 // The gate sends while it's open.
                 let open = !sent.is_empty();
                 if open && !sending {
@@ -1136,7 +1298,16 @@ impl CaptureRequest {
                 while let Ok(played) = reverse.try_recv() {
                     recycle(played);
                 }
-                let sent = raw.take(&raw_pair, false);
+                let mut sound_pair = vec![0i16; raw_pair.len()];
+                let mut heard_sound = false;
+                for block in sound_pair.chunks_mut(BLOCK * usize::from(channels)) {
+                    heard_sound |= self.outgoing.into_raw(block, usize::from(channels));
+                }
+                let sent = raw.take(
+                    &mut raw_pair,
+                    false,
+                    heard_sound.then_some(sound_pair.as_slice()),
+                );
                 let open = sent.is_some();
                 if open && !sending {
                     self.out.clear();
@@ -1256,7 +1427,7 @@ fn processes_a_recording() {
             crate::push_to_talk::hold(keys.get(last).is_some_and(|key| *key != 0));
         }
         let started = std::time::Instant::now();
-        let out = processing.pair(&mut pair, false).to_vec();
+        let out = processing.pair(&mut pair, false, None).to_vec();
         took += started.elapsed();
         // A block that sent something found the gate open.
         for (index, &count) in processing.sent_by.iter().enumerate() {
@@ -1348,7 +1519,7 @@ mod tests {
         // A sound a frame and a half long, at half its volume and the
         // speakers' half.
         let mut sounds = vec![Playing {
-            samples: vec![4000; FRAME_SAMPLES * 3 / 2],
+            samples: vec![4000; FRAME_SAMPLES * 3 / 2].into(),
             at: 0,
             volume: 0.5,
         }];
@@ -1479,6 +1650,28 @@ mod tests {
             assert!(gate.block(&block, -70.0, false).is_empty());
             assert!(!gate.is_open());
         }
+    }
+
+    #[test]
+    fn a_sound_goes_through_the_gate_without_opening_it() {
+        let mut gate = Gate::default();
+        let block = [0.0; BLOCK];
+        let sound = [0.25; BLOCK];
+        for _ in 0..WARM_UP {
+            gate.block(&block, -100.0, false);
+        }
+        // While the gate is shut, only the sound is sent, and it stays shut.
+        let sent = gate.block_with(&block, Some(&sound), -70.0, false);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0][0], 0.25);
+        assert!(!gate.is_open());
+        // Open, the microphone and the sound go together.
+        for _ in 1..OPEN_AFTER {
+            gate.block_with(&block, Some(&sound), -20.0, true);
+        }
+        let sent = gate.block_with(&block, Some(&sound), -20.0, true);
+        assert_eq!(sent.last().unwrap()[0], 0.25);
+        assert!(gate.is_open());
     }
 
     #[test]
@@ -1697,6 +1890,27 @@ mod tests {
         let hiss = vec![10i16; FRAME * 2];
         hearing.tick(&[(1, &speech), (2, &hiss)]);
         assert_eq!(hearing.speaking(), vec![1]);
+    }
+
+    #[test]
+    fn outgoing_mixes_stereo_sounds_as_mono_until_they_end() {
+        let outgoing = Outgoing::default();
+        let samples: Arc<[i16]> = vec![10_000, 10_000].repeat(BLOCK * 2).into();
+        outgoing.play(samples, 0.5);
+        let mut mono = [0.0f32; BLOCK];
+        assert!(outgoing.mono(&mut mono));
+        let expected = 10_000.0 * 0.5 / 32768.0;
+        assert!((mono[0] - expected).abs() < 1e-6);
+        // Two 10 ms blocks were queued: the next consumes the rest.
+        mono.fill(0.0);
+        assert!(outgoing.mono(&mut mono));
+        mono.fill(0.0);
+        assert!(!outgoing.mono(&mut mono));
+        // Cleared or ended, there is nothing left.
+        let samples: Arc<[i16]> = vec![1, 1].repeat(BLOCK * 2).into();
+        outgoing.play(samples, 1.0);
+        outgoing.clear();
+        assert!(!outgoing.mono(&mut mono));
     }
 
     const MS: Duration = Duration::from_millis(1);
