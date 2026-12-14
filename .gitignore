@@ -21,3 +21,6 @@ target/
 /experiments/
 /inspirations/
 /result
+
+/dist/
+*.old.exe
