@@ -1,7 +1,7 @@
-//! The call's dock above the account's card: what the connection is doing
-//! and for how long, its channel's line (which opens the call), noise
-//! suppression and leaving; who's in the call, with their marks; while
-//! sharing, that it's live; the soundboard, camera and share buttons; and
+//! The call's dock above the account's card: while sharing, that it's live;
+//! what the connection is doing and for how long, its channel's line (which opens the call), noise
+//! suppression and leaving; who's in the call, with their marks;
+//! the soundboard, camera and share buttons; and
 //! what went wrong, with a way to dismiss it.
 
 use std::time::{Duration, Instant};
@@ -177,20 +177,22 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
             (voice.phase != Phase::Leaving).then_some(Message::Call(Event::Leave)),
         ));
     }
-    let mut dock = column![top].spacing(6).padding(Padding {
+    let mut dock = column![].spacing(6).padding(Padding {
         top: 10.0,
         bottom: 8.0,
         right: 8.0,
         left: 0.0,
     });
+    // This account's screen sits over the call's status.
+    if active && let Some(sharing) = &voice.sharing {
+        dock = dock.push(sharing_line(ctx, voice, sharing));
+    }
+    dock = dock.push(top);
     if LIST_PEOPLE
         && active
         && let Some(people) = people(ctx, voice)
     {
         dock = dock.push(people);
-    }
-    if active && let Some(sharing) = &voice.sharing {
-        dock = dock.push(sharing_line(ctx, voice, sharing));
     }
     let can_share = crate::call::stage::can_share(ctx);
     let sharing = voice.sharing.is_some();

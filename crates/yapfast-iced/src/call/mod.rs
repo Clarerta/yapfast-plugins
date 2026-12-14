@@ -61,6 +61,9 @@ pub struct Call {
     pub watched: Vec<String>,
     /// The large tile over the whole window.
     pub full: bool,
+    /// The DM whose messages are hidden under its call, so the call takes
+    /// the whole conversation; until the call ends.
+    pub chat_hidden: Option<String>,
     /// The voice channels whose strip of members under a large tile is
     /// hidden: kept for each channel while Yapfast runs, through leaving
     /// and joining again, as Discord's client keeps it.
@@ -190,6 +193,8 @@ pub enum Event {
     PanStream(iced::Vector),
     /// The bottom participant strip hidden or shown while a tile is large.
     ToggleMembers,
+    /// A DM's messages hidden under its call, or shown again.
+    ToggleChat,
     Scrolled(f32),
     Point(usize, bool),
     /// A control's popup, opened above it, or the open one closed.
@@ -353,6 +358,23 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             app.call.pointed = None;
             crate::call::stage::place_videos(app);
             return Task::none();
+        }
+        Event::ToggleChat => {
+            app.call.chat_hidden = if crate::call::dm::chat_hidden(app) {
+                None
+            } else {
+                app.client.state().voice.room.clone()
+            };
+            app.call.panel = None;
+            app.call.scrolled = 0.0;
+            app.call.pointed = None;
+            // The stage is laid out anew at its new height.
+            app.call.stage_seen.set(None);
+            crate::call::stage::place_videos(app);
+            // Hidden messages aren't read.
+            let reads = app.reads();
+            app.client.dispatch(Action::Reading(reads));
+            return app.sync();
         }
         Event::Scrolled(scrolled) => {
             app.call.scrolled = scrolled;
@@ -664,6 +686,15 @@ pub fn call_sync(app: &mut App) -> Task<Message> {
         }
     }
     crate::call::stage::keep_focus(app);
+    // Leaving the call shows its DM's messages again.
+    if app.call.chat_hidden.is_some() {
+        let voice = &app.client.state().voice;
+        if !voice.active() || voice.room != app.call.chat_hidden {
+            app.call.chat_hidden = None;
+            let reads = app.reads();
+            app.client.dispatch(Action::Reading(reads));
+        }
+    }
     let closed = popout::close_gone(app);
     crate::call::dock::time_call(app);
     ring(app);

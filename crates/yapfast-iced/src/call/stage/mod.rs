@@ -589,9 +589,59 @@ pub fn call_panel(app: &App) -> Element<'_, Message> {
     } else {
         stage.into()
     };
-    column![line, stage, call_controls(app)]
+    column![line, stage, controls_row(app)]
         .height(Length::Fill)
         .into()
+}
+
+/// The call's controls; in a DM, with the arrow that hides or shows its
+/// messages at their left, as Discord's client has it.
+fn controls_row(app: &App) -> Element<'_, Message> {
+    let controls = call_controls(app);
+    if crate::call::dm::dm_call(app).is_none() || full_shown(app) {
+        return controls;
+    }
+    let theme = &app.theme;
+    let hidden = crate::call::dm::chat_hidden(app);
+    // Down opens the call over the messages; up brings them back.
+    let (icon, label) = if hidden {
+        (Icon::ChevronUp, "Show chat")
+    } else {
+        (Icon::ChevronDown, "Hide chat")
+    };
+    let hover = theme.hover;
+    let face = crate::widgets::Hover::new(
+        app.look().glyph(icon, 20, theme.secondary).boxed(32),
+        app.look().glyph(icon, 20, theme.text).boxed(32),
+    );
+    let arrow = button(face)
+        .padding(0)
+        .on_press(Message::Call(Event::ToggleChat))
+        .style(move |_, status| iced::widget::button::Style {
+            background: controls::lights(status).then(|| hover.into()),
+            border: crate::style::round(6),
+            ..Default::default()
+        });
+    let arrow = iced::widget::tooltip(
+        arrow,
+        controls::tip(theme, label),
+        iced::widget::tooltip::Position::Top,
+    )
+    .gap(6);
+    stack![
+        controls,
+        container(arrow)
+            .width(Length::Fill)
+            .height(CONTROLS_HEIGHT)
+            .align_y(Alignment::Center)
+            .padding(Padding {
+                left: 12.0,
+                ..Padding::ZERO
+            })
+    ]
+    .width(Length::Fill)
+    .height(CONTROLS_HEIGHT)
+    .into()
 }
 
 /// The line over a DM's call, and a voice channel's, once others are in

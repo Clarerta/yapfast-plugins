@@ -386,7 +386,7 @@ impl App {
     /// view and the window is in front. A message that comes while this is
     /// false stays unread.
     pub(crate) fn reads(&self) -> bool {
-        self.timeline.at_end && self.shell.focused
+        self.timeline.at_end && self.shell.focused && !crate::call::dm::chat_hidden(self)
     }
 
     /// The first window opens as the last one was left: at its size and

@@ -1939,3 +1939,34 @@ fn a_stream_popped_out_takes_its_frames_and_zooms_on_its_own() {
     });
     assert!(app.call.popouts.is_empty());
 }
+
+/// A DM call's arrow hides the messages, giving the call their room, and
+/// brings them back; leaving the call shows them again.
+#[test]
+fn a_dm_calls_arrow_hides_and_shows_the_chat() {
+    let (mut app, _folder, _) = in_call();
+    super::change(&mut app, |state| {
+        let riley = state
+            .rooms
+            .iter_mut()
+            .find(|room| room.id == "riley")
+            .expect("Riley's DM");
+        std::sync::Arc::make_mut(riley).capabilities.dm_calls = true;
+        state.voice.room = Some("riley".into());
+    });
+    app.client.dispatch(Action::Open("riley".into()));
+    let _ = app.sync();
+    let below = app.window.height - crate::header::HEIGHT - 1.0;
+    let beside = crate::call::dm::dm_panel_height(&app, below);
+    let _ = crate::call::update(&mut app, Event::ToggleChat);
+    assert!(crate::call::dm::chat_hidden(&app));
+    assert!(crate::call::dm::dm_panel_height(&app, below) > beside);
+    assert!(!app.reads(), "hidden messages stay unread");
+    let _ = crate::call::update(&mut app, Event::ToggleChat);
+    assert!(!crate::call::dm::chat_hidden(&app));
+    assert_eq!(crate::call::dm::dm_panel_height(&app, below), beside);
+    let _ = crate::call::update(&mut app, Event::ToggleChat);
+    super::change(&mut app, |state| state.voice.room = None);
+    let _ = crate::call::call_sync(&mut app);
+    assert!(app.call.chat_hidden.is_none());
+}

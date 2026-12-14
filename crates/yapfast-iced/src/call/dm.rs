@@ -50,6 +50,12 @@ pub fn dm_call(app: &App) -> Option<&ChatRoom> {
         .filter(|room| room.direct && room.capabilities.dm_calls)
 }
 
+/// The open DM's messages are hidden under the call this account is in.
+pub fn chat_hidden(app: &App) -> bool {
+    dm_call(app).is_some_and(|room| app.call.chat_hidden.as_ref() == Some(&room.id))
+        && crate::call::stage::voice_here(app)
+}
+
 /// The DM's call shows above its messages: this account is in it,
 /// someone else is, or it rings.
 fn dm_call_shown(app: &App) -> Option<&ChatRoom> {
@@ -61,6 +67,9 @@ fn dm_call_shown(app: &App) -> Option<&ChatRoom> {
 /// The DM's call panel's height out of the room between the header
 /// and the composer, `below_header` being all below the header.
 pub fn dm_panel_height(app: &App, below_header: f32) -> f32 {
+    if chat_hidden(app) {
+        return below_header.max(CALL_LEAST);
+    }
     let room = (crate::composer::composer_top(app) - (app.window.height - below_header)).max(0.0);
     if !crate::call::stage::voice_here(app) {
         return INVITE;
@@ -109,6 +118,16 @@ pub fn dm_call_view(app: &App) -> Option<Element<'_, Message>> {
     };
     let theme = &app.theme;
     let stage = theme.stage;
+    if chat_hidden(app) {
+        // All the room under the header, with no edge to drag.
+        return Some(
+            container(body)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .style(move |_| fill(stage))
+                .into(),
+        );
+    }
     let panel = column![
         container(body)
             .width(Length::Fill)
