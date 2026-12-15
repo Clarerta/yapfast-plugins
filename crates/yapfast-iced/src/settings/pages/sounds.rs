@@ -23,14 +23,7 @@ use crate::{
     pictures::Icon,
 };
 
-pub(super) const SOUND_SETS: [&str; 6] = [
-    "New Kalimba",
-    "Felt piano",
-    "Soft marimba",
-    "Mellow Rhodes",
-    "Glow",
-    "Flute",
-];
+pub(super) const SOUND_SETS: [&str; 2] = ["Discord", "Discord Winter"];
 
 /// Each of Yapfast's sounds, in `Sound::ALL`'s order.
 pub(super) const SOUND_NAMES: [&str; 12] = [

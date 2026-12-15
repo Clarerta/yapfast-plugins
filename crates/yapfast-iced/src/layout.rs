@@ -643,7 +643,7 @@ pub struct Voice {
     pub gpu_encoding: Option<bool>,
     /// Shows the local stream preview at the outgoing resolution.
     pub enhanced_live_preview: bool,
-    /// Yapfast's sounds: their instrument, how loud as a slider's
+    /// Yapfast's sounds: the Discord pack that plays, how loud as a slider's
     /// percentage, and each one's own volume while adjusted.
     pub sound_set: yapfast_core::sounds::SoundSet,
     pub sound_volume: Option<u8>,
@@ -748,6 +748,7 @@ impl Voice {
     }
 
     pub(crate) fn apply_rings(&self) {
+        ring::set_pack(self.sound_set);
         ring::set_custom(Tone::ALL.map(|tone| {
             if !self.uses_custom_sounds() {
                 return None;
@@ -760,7 +761,8 @@ impl Voice {
         }));
     }
 
-    /// Plays the user's file for `sound`, else the theme's sound or the set's.
+    /// Plays the user's file for `sound`, else the theme's sound or the
+    /// selected pack's.
     pub fn play_sound(&self, sound: yapfast_core::sounds::Sound, speaker: Option<&str>) {
         use yapfast_core::sounds;
         let gain = self.sound_gain(sound);

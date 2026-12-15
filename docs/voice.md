@@ -193,25 +193,26 @@ on as a call connects, for the unmute-on-join preference, makes no sound, since
 joining already did. While deafened, only deafening's own sounds play. A message
 in the conversation in front of you makes no sound, and nor does any on Do Not
 Disturb. Someone else starting or stopping watching this account's stream, or
-the one it watches, plays the call's join or leave an octave higher, quicker
-and quieter, as Discord's client sounds a stream's viewers; a call sound at the
-same moment wins, and a stream starting or ending makes no viewer sound.
+the one it watches, plays Discord's stream viewer joined or left sound; a call
+sound at the same moment wins, and a stream starting or ending makes no viewer
+sound.
 
-`sounds.rs` makes each sound as it plays. The six sets are New Kalimba, the
-default, Felt piano, Soft marimba, Mellow Rhodes, Glow and Flute, all in F
-major pentatonic so any two sound well together. Felt piano, Soft marimba,
-Mellow Rhodes and Glow are synthesized; New Kalimba and Flute play the same
-notes on one recorded note each, made with ElevenLabs' sound generator and kept
-as 24 kHz samples in `assets/sounds/instruments/`, played faster or slower for
-each note. They play on the call's speakers through `audio_io.rs`, on Linux and
-Windows, like ringing. Settings › Sounds chooses the set and the volume, from
-0% to 200%. A slider's percentage becomes a gain by its square, which spreads
-the quiet settings along more of it. At 100%, the default, the loudest sounds
-peak 12 dB under full scale, and at 200% they reach it. Each sound can also
-have its own volume up to 100%, as a share of that one. `layout.json` remembers
-them. Desktop notifications ask the desktop to stay quiet, since Yapfast sounds
-itself; someone who had turned the desktop's sound off starts with messages and
-mentions at 0%.
+`sounds.rs` plays Discord's own sounds, each matched to the same action as in
+Discord's client: join, leave, mute, unmute, deafen, undeafen, message and
+mention, stream started and ended, and stream viewer joined and left. The
+sound set chooses between Discord's default sounds and its Winter holiday
+sounds: Winter replaces the voice sounds (join, leave, mute, unmute, deafen,
+undeafen) and keeps Discord's default sounds for messages, mentions and
+streams, as Discord does. The MP3 files are embedded in `assets/sounds/`,
+decoded once to 48 kHz stereo and cached. They play on the call's speakers
+through `audio_io.rs`, on Linux and Windows, like ringing. Settings › Sounds
+chooses the set and the volume, from 0% to 200%. A slider's percentage becomes
+a gain by its square, which spreads the quiet settings along more of it. At
+100%, the default, the loudest sounds peak 12 dB under full scale, and at 200%
+they reach it. Each sound can also have its own volume up to 100%, as a share
+of that one. `layout.json` remembers them. Desktop notifications ask the
+desktop to stay quiet, since Yapfast sounds itself; someone who had turned the
+desktop's sound off starts with messages and mentions at 0%.
 
 WebRTC's PulseAudio devices report no GUID, and LiveKit selects devices only by
 GUID, which would always choose the first device. Yapfast names such devices

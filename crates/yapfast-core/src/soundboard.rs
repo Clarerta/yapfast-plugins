@@ -496,10 +496,16 @@ impl Files {
 
 /// A sound's file, MP3 or Ogg, as 48 kHz interleaved stereo.
 pub(crate) fn decode(data: &[u8]) -> Result<Vec<i16>> {
+    decode_at_most(data, LONGEST_SECONDS as f32)
+}
+
+/// A sound's file, MP3 or Ogg, as 48 kHz interleaved stereo, cut at
+/// `seconds` long.
+pub(crate) fn decode_at_most(data: &[u8], seconds: f32) -> Result<Vec<i16>> {
     let mut file = Video::open_sound(Cursor::new(data)).context("not a sound Yapfast can play")?;
     let (rate, channels) = file.sound.context("the file has no sound")?;
     let mut resampler = Resampler::new(rate, channels);
-    let longest = LONGEST_SECONDS * crate::audio_io::RATE as usize * 2;
+    let longest = (seconds * crate::audio_io::RATE as f32) as usize * 2;
     let mut samples = Vec::new();
     while samples.len() < longest && file.decode_sound()?.is_some() {
         let sound = file.sound();

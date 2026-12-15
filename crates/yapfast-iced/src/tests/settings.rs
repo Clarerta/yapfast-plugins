@@ -70,11 +70,11 @@ fn custom_sounds_show_call_tones_and_keep_files_when_turned_off() {
         ui.point_at(source);
         let _ = ui.simulate(iced_test::simulator::click());
     });
-    // A file or the default, no other set's sounds: the only Glow is the
-    // sound set's, above the rows.
+    // A file or the default, no other set's sounds: the only Discord Winter
+    // choice is the sound set's, above the rows.
     assert!(shows(&app, "Custom"));
     interact(&mut app, |ui| {
-        assert!(super::last(ui, "Glow").y < super::last(ui, "Incoming call").y);
+        assert!(super::last(ui, "Discord Winter").y < super::last(ui, "Incoming call").y);
     });
     interact(&mut app, |ui| {
         ui.click("Custom").expect("the file picker option");

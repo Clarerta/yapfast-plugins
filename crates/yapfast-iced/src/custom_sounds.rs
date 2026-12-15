@@ -21,8 +21,8 @@ pub(crate) type CustomSounds = BTreeMap<SoundSlot, Arc<[i16]>>;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Choice {
-    /// What it plays without the custom set: the theme's sound, the set's
-    /// sound or the call tone.
+    /// What it plays without the custom set: the theme's sound or the
+    /// selected Discord pack's sound.
     #[default]
     Default,
     /// The file uploaded for it.

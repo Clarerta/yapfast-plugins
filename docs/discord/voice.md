@@ -508,15 +508,15 @@ has reported the call: it rings only in a call it knows. Calling and ringing
 are allowed separately. In a DM, Yapfast rings a friend at once and anyone else
 only when `GET /channels/{id}/call` says they're `ringable`, as discord.py-self
 does; otherwise, or when Discord refuses, the call says so until someone
-comes, and the other person sees the call only in the DM. Yapfast plays a soft
-ringback while nobody has come. People
+comes, and the other person sees the call only in the DM. Yapfast plays
+Discord's outgoing ringback while nobody has come. People
 being rung show in the call faded, "Calling...", until they answer or Discord
 stops ringing them.
 
 A call ringing this account shows a card at the top of the window with the
-DM's picture, Decline and Accept, and Yapfast rings: a rising arpeggio
-synthesized in `ring.rs` and played through `audio_io.rs` on the call's speakers
-until the call is answered, declined or stops ringing. While Yapfast isn't in
+DM's picture, Decline and Accept, and Yapfast rings: Discord's incoming call
+sound from the selected sound set in `ring.rs`, played through `audio_io.rs`
+on the call's speakers until the call is answered, declined or stops ringing. While Yapfast isn't in
 front a desktop notification says who is calling. On Do Not Disturb the card
 shows without the ring or the notification. Accepting joins, leaving any
 other call without asking, since answering already chose, and leaves what's

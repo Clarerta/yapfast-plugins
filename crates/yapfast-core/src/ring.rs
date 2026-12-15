@@ -1,10 +1,11 @@
 //! The sounds of a DM call ringing: an incoming call's ring, and the
 //! ringback heard while ringing someone else. Each repeats until dropped,
-//! on the speakers chosen for calls.
+//! on the speakers chosen for calls, playing Discord's default or Winter
+//! holiday call tones from the selected pack.
 
 use std::{
     sync::{
-        Arc,
+        Arc, OnceLock, RwLock,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
@@ -13,6 +14,7 @@ use std::{
 use anyhow::{Context, Result};
 
 use crate::audio_io::{Output, RATE};
+use crate::sounds::{self, SoundSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
@@ -26,56 +28,59 @@ impl Tone {
     pub const ALL: [Self; 2] = [Self::Incoming, Self::Outgoing];
 }
 
-/// One repetition of a tone, stereo at 48 kHz: its notes, then a pause.
-fn pattern(tone: Tone) -> Arc<[i16]> {
-    // Each note: frequency, start and length in seconds.
-    let (notes, length, loudness): (&[(f32, f32, f32)], f32, f32) = match tone {
-        // A rising arpeggio, twice, as a phone's ring rises.
-        Tone::Incoming => (
-            &[
-                (659.25, 0.0, 0.16),
-                (830.61, 0.16, 0.16),
-                (987.77, 0.32, 0.3),
-                (659.25, 0.8, 0.16),
-                (830.61, 0.96, 0.16),
-                (987.77, 1.12, 0.3),
-            ],
-            3.0,
-            0.3,
-        ),
-        // Two soft notes, then a long wait.
-        Tone::Outgoing => (&[(440.0, 0.0, 0.35), (659.25, 0.4, 0.5)], 3.0, 0.16),
-    };
-    let mut samples: Arc<[i16]> =
-        std::iter::repeat_n(0, (length * RATE as f32) as usize * 2).collect();
-    let frames = Arc::get_mut(&mut samples)
-        .expect("new tone")
-        .as_chunks_mut::<2>()
-        .0;
-    for &(frequency, start, duration) in notes {
-        let first = (start * RATE as f32) as usize;
-        let count = (duration * RATE as f32) as usize;
-        for index in 0..count {
-            let time = index as f32 / RATE as f32;
-            // A quick attack and a smooth decay, so notes don't click.
-            let envelope = (time / 0.01).min(1.0) * (1.0 - index as f32 / count as f32).powi(2);
-            let wave = (std::f32::consts::TAU * frequency * time).sin()
-                + 0.25 * (std::f32::consts::TAU * 2.0 * frequency * time).sin();
-            if let Some(pair) = frames.get_mut(first + index) {
-                let sample = (loudness * envelope * wave / 1.25 * f32::from(i16::MAX)) as i16;
-                *pair = [pair[0].saturating_add(sample); 2];
-            }
+/// Which pack's call tones ring: Discord's default ones until Settings picks
+/// another.
+static PACK: RwLock<SoundSet> = RwLock::new(SoundSet::Discord);
+
+/// Rings with `pack`'s call tones from the next ring or preview on.
+pub fn set_pack(pack: SoundSet) {
+    if let Ok(mut selected) = PACK.write() {
+        *selected = pack;
+    }
+}
+
+/// Discord's call tone for `tone` in `set`: its incoming ring, `call_ringing`,
+/// or its outgoing ringback, `call_calling`.
+fn encoded(set: SoundSet, tone: Tone) -> &'static [u8] {
+    match (set, tone) {
+        (SoundSet::Discord, Tone::Incoming) => {
+            &include_bytes!("../../../assets/sounds/discord/call_ringing.mp3")[..]
+        }
+        (SoundSet::Discord, Tone::Outgoing) => {
+            &include_bytes!("../../../assets/sounds/discord/call_calling.mp3")[..]
+        }
+        (SoundSet::Winter, Tone::Incoming) => {
+            &include_bytes!("../../../assets/sounds/winter/winter_call_ringing.mp3")[..]
+        }
+        (SoundSet::Winter, Tone::Outgoing) => {
+            &include_bytes!("../../../assets/sounds/winter/winter_call_calling.mp3")[..]
         }
     }
-    samples
+}
+
+/// Decoded tones: the two packs, each incoming then outgoing.
+static DECODED: [[OnceLock<Arc<[i16]>>; 2]; 2] = [
+    [const { OnceLock::new() }; 2],
+    [const { OnceLock::new() }; 2],
+];
+
+/// `tone` in `set`, decoded once to 48 kHz stereo.
+fn built_in(set: SoundSet, tone: Tone) -> Arc<[i16]> {
+    let pack = match set {
+        SoundSet::Discord => 0,
+        SoundSet::Winter => 1,
+    };
+    DECODED[pack][tone as usize]
+        .get_or_init(|| sounds::decode_embedded(encoded(set, tone), 30.0))
+        .clone()
 }
 
 /// A theme's own ring and ringback, as 48 kHz interleaved stereo, in place
-/// of the tones; none plays the tone.
+/// of the pack's tones; none plays the pack's.
 static THEMED: std::sync::RwLock<[Option<Arc<[i16]>>; 2]> = std::sync::RwLock::new([None, None]);
 
 /// Rings with a theme's sound for `tone` from the next ring on, or with the
-/// tone again for none.
+/// pack's tone again for none.
 pub fn set_themed(tone: Tone, samples: Option<Arc<[i16]>>) {
     if let Ok(mut themed) = THEMED.write() {
         themed[tone as usize] = samples;
@@ -96,7 +101,7 @@ pub fn set_custom(tones: [Option<Arc<[i16]>>; 2]) {
 
 /// One repetition of what rings for `tone`, and the silence after it: the
 /// user's file, padded to the tone's three seconds, a theme's sound, or the
-/// tone.
+/// selected pack's call tone.
 fn repetition(tone: Tone) -> (Arc<[i16]>, usize) {
     if let Some(samples) = CUSTOM
         .read()
@@ -113,7 +118,8 @@ fn repetition(tone: Tone) -> (Arc<[i16]>, usize) {
     {
         return (samples, 0);
     }
-    (pattern(tone), 0)
+    let pack = PACK.read().map_or(SoundSet::Discord, |pack| *pack);
+    (built_in(pack, tone), 0)
 }
 
 /// Plays a tone over and over until dropped.
@@ -128,7 +134,8 @@ impl Ringer {
         Self::spawn(tone, speaker, true)
     }
 
-    /// Plays one repetition, which stops early if the preview is dropped.
+    /// Plays one repetition, at most six seconds of it, which stops early if
+    /// the preview is dropped.
     pub fn preview(tone: Tone, speaker: Option<&str>) -> Result<Self> {
         Self::spawn(tone, speaker, false)
     }
@@ -151,6 +158,16 @@ impl Ringer {
                 match output {
                     Ok(output) => {
                         let (samples, pause) = repetition(tone);
+                        let samples = if !repeat {
+                            let limit = 6 * RATE as usize * 2;
+                            if samples.len() > limit {
+                                Arc::from(&samples[..limit])
+                            } else {
+                                samples
+                            }
+                        } else {
+                            samples
+                        };
                         if let Err(error) = play(&samples, pause, output, &stopped, repeat) {
                             tracing::warn!(error = format!("{error:#}"), "stopped ringing");
                         }
@@ -206,19 +223,36 @@ mod tests {
     use super::*;
 
     #[test]
-    fn tones_sound_then_pause_without_clipping() {
-        for tone in [Tone::Incoming, Tone::Outgoing] {
-            let samples = pattern(tone);
-            assert_eq!(samples.len(), 3 * RATE as usize * 2);
-            let peak = samples
-                .iter()
-                .map(|sample| f32::from(sample.unsigned_abs()) / f32::from(i16::MAX))
-                .fold(0.0f32, f32::max);
-            assert!(peak > 0.1 && peak < 1.0, "{tone:?} peaks at {peak}");
-            let tail = &samples[samples.len() - RATE as usize * 2..];
-            assert!(
-                tail.iter().all(|sample| *sample == 0),
-                "{tone:?} ends quiet"
+    fn both_packs_ring_with_decoded_sounds_without_clipping() {
+        for set in SoundSet::ALL {
+            for tone in Tone::ALL {
+                let samples = built_in(set, tone);
+                assert!(!samples.is_empty(), "{set:?} {tone:?} decoded");
+                let seconds = samples.len() as f32 / 2.0 / RATE as f32;
+                assert!(
+                    seconds > 1.0 && seconds < 30.0,
+                    "{set:?} {tone:?} lasts {seconds} s"
+                );
+                let peak = samples
+                    .iter()
+                    .map(|sample| sample.unsigned_abs())
+                    .max()
+                    .unwrap();
+                assert!(
+                    peak > 1000 && peak <= 8192,
+                    "{set:?} {tone:?} peaks at {peak}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn winter_rings_with_its_own_tones() {
+        for tone in Tone::ALL {
+            assert_ne!(
+                encoded(SoundSet::Winter, tone),
+                encoded(SoundSet::Discord, tone),
+                "{tone:?}"
             );
         }
     }

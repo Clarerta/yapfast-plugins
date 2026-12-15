@@ -1,108 +1,56 @@
-//! Yapfast's own short sounds for calls and messages: joining and leaving, mute and
+//! Yapfast's short sounds for calls and messages: joining and leaving, mute and
 //! deafen, a new message or mention, someone starting or stopping a stream,
-//! and someone starting or stopping watching one. They come in six sets with one
-//! character each, all in F major pentatonic so any two sound well together.
-//! Four are synthesized as they play; two play the score on one recorded
-//! note each, the only sound bundled.
+//! and someone starting or stopping watching one. They play Discord's own
+//! sounds, either its default pack or its Winter holiday pack: each is
+//! embedded as an MP3 in `assets/sounds/`, decoded once as 48 kHz stereo and
+//! played on the call's speakers. Discord gives no Winter sound for messages
+//! or streams, so those keep the default ones there.
 
 use std::{
     collections::HashMap,
     sync::{
-        Arc, LazyLock, RwLock,
+        Arc, LazyLock, OnceLock, RwLock,
         atomic::{AtomicUsize, Ordering},
     },
 };
 
-use realfft::RealFftPlanner;
 use serde::{Deserialize, Serialize};
 
 use crate::audio_io::Output;
 pub use crate::audio_io::RATE;
 
-const TAU: f32 = std::f32::consts::TAU;
-
-/// The instrument every sound plays on.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// Which of Discord's sound packs plays: its default sounds or its Winter
+/// holiday sounds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SoundSet {
-    /// A recorded kalimba's pluck.
+    /// Discord's default sounds for each action.
     #[default]
-    NewKalimba,
-    /// A muffled piano.
-    Felt,
-    /// A low marimba under a soft mallet.
-    Marimba,
-    /// A mellow electric piano.
-    Rhodes,
-    /// Three sine waves a little apart, which shimmer.
-    Glow,
-    /// A recorded breathy wooden flute, shaped into a struck note.
-    Flute,
+    // Layouts saved before the packs replace them still name one of the old
+    // sets; they open on Discord's default sounds.
+    #[serde(
+        alias = "new_kalimba",
+        alias = "felt",
+        alias = "marimba",
+        alias = "rhodes",
+        alias = "glow",
+        alias = "flute"
+    )]
+    Discord,
+    /// Discord's Winter holiday sounds, with its default sounds for the
+    /// actions it has no Winter sound for.
+    Winter,
 }
 
 impl SoundSet {
     /// In the order Settings lists them, which `layout.json` doesn't depend on.
-    pub const ALL: [Self; 6] = [
-        Self::NewKalimba,
-        Self::Felt,
-        Self::Marimba,
-        Self::Rhodes,
-        Self::Glow,
-        Self::Flute,
-    ];
+    pub const ALL: [Self; 2] = [Self::Discord, Self::Winter];
 
-    /// Whether the set plays a recorded note rather than a synthesized one.
-    fn recorded(self) -> bool {
-        matches!(self, Self::NewKalimba | Self::Flute)
-    }
-}
-
-/// One recorded note: 24 kHz mono 16-bit little-endian samples, made with
-/// ElevenLabs' sound generator, and the note it plays at its own speed. The
-/// score plays it faster or slower for each of its notes.
-struct Sample {
-    pcm: &'static [u8],
-    root: f32,
-}
-
-/// The rate [`Sample`]s are stored at. Recorded sets are low-passed at
-/// [`SAMPLED_CUTOFF`], so nothing above 12 kHz is needed.
-const SAMPLE_RATE: f32 = 24_000.0;
-
-/// G4, a few cents sharp.
-static KALIMBA: Sample = Sample {
-    pcm: include_bytes!("../../../assets/sounds/instruments/kalimba.pcm"),
-    root: 67.06,
-};
-
-/// Recorded near C6 and played two octaves up from the score, its own register:
-/// from C4 the score sounds C6.
-static FLUTE: Sample = Sample {
-    pcm: include_bytes!("../../../assets/sounds/instruments/flute.pcm"),
-    root: 59.95,
-};
-
-impl Sample {
-    /// The recording at `time` seconds played `speed` times as fast, between
-    /// stored samples by a straight line, and silent past its end.
-    fn at(&self, time: f32, speed: f32) -> f32 {
-        let position = time * SAMPLE_RATE * speed;
-        let index = position as usize;
-        let read = |index: usize| {
-            self.pcm.get(index * 2..index * 2 + 2).map_or(0.0, |bytes| {
-                f32::from(i16::from_le_bytes([bytes[0], bytes[1]])) / 32768.0
-            })
-        };
-        let between = position - index as f32;
-        read(index) * (1.0 - between) + read(index + 1) * between
-    }
-
-    /// One note at `hz`, `time` seconds after it starts. A recording can't
-    /// ring for less time, so `fade` below 1 fades it out sooner instead, as
-    /// the synthesized sets shorten their notes.
-    fn voice(&self, hz: f32, time: f32, fade: f32) -> f32 {
-        let sooner = (1.0 / fade - 1.0) / 0.25;
-        self.at(time, hz / frequency(self.root)) * (-time * sooner).exp() * attack(time, 0.002)
+    fn index(self) -> usize {
+        match self {
+            Self::Discord => 0,
+            Self::Winter => 1,
+        }
     }
 }
 
@@ -146,7 +94,7 @@ static THEMED: LazyLock<RwLock<HashMap<Sound, ThemedSound>>> =
 static NEXT_THEMED: AtomicUsize = AtomicUsize::new(0);
 
 /// Replaces Yapfast's event sounds with the active theme's decoded files.
-/// An empty map restores the selected built-in sound set.
+/// An empty map restores the selected built-in sound pack.
 pub fn set_themed(sounds: HashMap<Sound, ThemedSound>) {
     if let Ok(mut themed) = THEMED.write() {
         *themed = sounds;
@@ -178,252 +126,126 @@ impl Sound {
         Self::StreamStart,
         Self::StreamStop,
     ];
-}
 
-/// The MIDI notes the sounds use.
-const F3: f32 = 53.0;
-const C4: f32 = 60.0;
-const F4: f32 = 65.0;
-const A4: f32 = 69.0;
-const C5: f32 = 72.0;
-const F5: f32 = 77.0;
-
-/// A sound's notes (start in seconds, MIDI note, velocity), how much faster
-/// than usual they fade, and its loudness against the others in dB.
-fn score(sound: Sound) -> (&'static [(f32, f32, f32)], f32, f32) {
-    match sound {
-        // Rising as someone arrives, falling as they go.
-        Sound::Join => (&[(0.0, C4, 0.8), (0.14, F4, 1.0)], 1.0, 0.0),
-        Sound::Leave => (&[(0.0, F4, 0.9), (0.16, C4, 0.75)], 1.0, -1.5),
-        // Quick flicks, quieter, since they're heard most.
-        Sound::Mute => (&[(0.0, A4, 0.8), (0.08, F4, 0.7)], 0.45, -4.0),
-        Sound::Unmute => (&[(0.0, F4, 0.7), (0.08, A4, 0.8)], 0.45, -4.0),
-        // Mute's flicks, lower.
-        Sound::Deafen => (&[(0.0, C4, 0.8), (0.09, F3, 0.7)], 0.5, -3.0),
-        Sound::Undeafen => (&[(0.0, F3, 0.7), (0.09, C4, 0.8)], 0.5, -3.0),
-        Sound::Message => (&[(0.0, F4, 0.6), (0.0, A4, 0.8)], 0.8, -2.0),
-        Sound::Mention => (
-            &[(0.0, C4, 0.7), (0.09, F4, 0.8), (0.18, A4, 1.0)],
-            0.9,
-            0.0,
-        ),
-        // Join and Leave an octave up, quicker and quieter: a viewer comes
-        // and goes more lightly than someone joining the call.
-        Sound::ViewerJoin => (&[(0.0, C5, 0.7), (0.1, F5, 0.85)], 0.7, -4.0),
-        Sound::ViewerLeave => (&[(0.0, F5, 0.75), (0.11, C5, 0.65)], 0.7, -5.0),
-        // An open fifth, then the octave above it: something opening up.
-        // Ending, the octave falls back to the fifth, quieter.
-        Sound::StreamStart => (
-            &[(0.0, F4, 0.7), (0.0, C5, 0.6), (0.12, F5, 0.85)],
-            0.9,
-            -2.0,
-        ),
-        Sound::StreamStop => (
-            &[(0.0, F5, 0.75), (0.13, F4, 0.65), (0.13, C5, 0.55)],
-            0.9,
-            -3.5,
-        ),
+    fn index(self) -> usize {
+        Self::ALL
+            .iter()
+            .position(|sound| *sound == self)
+            .expect("listed")
     }
 }
 
-fn frequency(midi: f32) -> f32 {
-    440.0 * 2f32.powf((midi - 69.0) / 12.0)
-}
-
-/// A raised-cosine fade in over `seconds`, so notes don't click.
-fn attack(time: f32, seconds: f32) -> f32 {
-    if time < seconds {
-        0.5 - 0.5 * (std::f32::consts::PI * time / seconds).cos()
-    } else {
-        1.0
-    }
-}
-
-/// One note of `set` at `time` seconds after it starts. Lower notes ring a
-/// little longer, as a real instrument's do; `fade` shortens them all.
-fn voice(set: SoundSet, hz: f32, time: f32, velocity: f32, fade: f32) -> f32 {
-    let sine = |ratio: f32| (TAU * hz * ratio * time).sin();
-    let decay = |seconds: f32| (-time / seconds).exp();
+/// The MP3 each action plays from `set`: Discord's own sound under the name
+/// it has in Discord's client, so the action and the sound match.
+fn encoded(set: SoundSet, sound: Sound) -> &'static [u8] {
     match set {
-        SoundSet::Felt => {
-            let longer = (440.0 / hz).powf(0.3);
-            let partials = [
-                (1.0, 1.0),
-                (2.0, 0.35 * velocity),
-                (3.0, 0.12 * velocity),
-                (4.0, 0.05 * velocity),
-            ];
-            let sum: f32 = partials
-                .iter()
-                .map(|&(n, amplitude)| {
-                    amplitude * sine(n) * decay(0.18 * longer * fade / n.powf(0.7))
-                })
-                .sum();
-            sum * attack(time, 0.010) / 1.2
-        }
-        SoundSet::Marimba => {
-            let longer = (440.0 / hz).powf(0.35);
-            let tone = sine(1.0) * decay(0.16 * longer * fade)
-                + 0.12 * velocity * sine(3.93) * decay(0.04 * longer * fade);
-            tone * attack(time, 0.008)
-        }
-        SoundSet::Rhodes => {
-            let longer = (440.0 / hz).powf(0.3);
-            // Frequency modulation, brightest as the note is struck.
-            let index = 0.15 + 0.6 * velocity * decay(0.1);
-            (TAU * hz * time + index * sine(1.0)).sin()
-                * decay(0.2 * longer * fade)
-                * attack(time, 0.006)
-        }
-        SoundSet::NewKalimba => KALIMBA.voice(hz, time, fade),
-        SoundSet::Flute => FLUTE.voice(hz, time, fade),
-        SoundSet::Glow => {
-            let longer = (440.0 / hz).powf(0.3);
-            let tone = (sine(0.9975) + sine(1.0) + sine(1.0025)) / 3.0
-                + 0.10 * velocity * sine(2.0) * decay(0.15);
-            tone * decay(0.15 * longer * fade) * attack(time, 0.018)
-        }
+        SoundSet::Discord => match sound {
+            // Someone joining or leaving the call.
+            Sound::Join => &include_bytes!("../../../assets/sounds/discord/user_join.mp3")[..],
+            Sound::Leave => &include_bytes!("../../../assets/sounds/discord/user_leave.mp3")[..],
+            Sound::Mute => &include_bytes!("../../../assets/sounds/discord/mute.mp3")[..],
+            Sound::Unmute => &include_bytes!("../../../assets/sounds/discord/unmute.mp3")[..],
+            Sound::Deafen => &include_bytes!("../../../assets/sounds/discord/deafen.mp3")[..],
+            Sound::Undeafen => &include_bytes!("../../../assets/sounds/discord/undeafen.mp3")[..],
+            // Discord's notification sound and its mention ping.
+            Sound::Message => &include_bytes!("../../../assets/sounds/discord/message1.mp3")[..],
+            Sound::Mention => &include_bytes!("../../../assets/sounds/discord/mention1.mp3")[..],
+            // Someone starting or stopping watching a stream, and someone
+            // starting or stopping streaming.
+            Sound::ViewerJoin => {
+                &include_bytes!("../../../assets/sounds/discord/stream_user_joined.mp3")[..]
+            }
+            Sound::ViewerLeave => {
+                &include_bytes!("../../../assets/sounds/discord/stream_user_left.mp3")[..]
+            }
+            Sound::StreamStart => {
+                &include_bytes!("../../../assets/sounds/discord/stream_started.mp3")[..]
+            }
+            Sound::StreamStop => {
+                &include_bytes!("../../../assets/sounds/discord/stream_ended.mp3")[..]
+            }
+        },
+        SoundSet::Winter => match sound {
+            Sound::Join => {
+                &include_bytes!("../../../assets/sounds/winter/winter_user_join.mp3")[..]
+            }
+            Sound::Leave => {
+                &include_bytes!("../../../assets/sounds/winter/winter_user_leave.mp3")[..]
+            }
+            Sound::Mute => &include_bytes!("../../../assets/sounds/winter/winter_mute.mp3")[..],
+            Sound::Unmute => &include_bytes!("../../../assets/sounds/winter/winter_unmute.mp3")[..],
+            Sound::Deafen => &include_bytes!("../../../assets/sounds/winter/winter_deafen.mp3")[..],
+            Sound::Undeafen => {
+                &include_bytes!("../../../assets/sounds/winter/winter_undeafen.mp3")[..]
+            }
+            // Discord's Winter pack replaces only its voice and call sounds.
+            Sound::Message
+            | Sound::Mention
+            | Sound::ViewerJoin
+            | Sound::ViewerLeave
+            | Sound::StreamStart
+            | Sound::StreamStop => encoded(SoundSet::Discord, sound),
+        },
     }
 }
 
-/// A second-order Butterworth low-pass at `cutoff` Hz, in place.
-fn low_pass(samples: &mut [f32], cutoff: f32) {
-    let w = TAU * cutoff / RATE as f32;
-    let alpha = w.sin() / std::f32::consts::SQRT_2;
-    let a0 = 1.0 + alpha;
-    let b0 = (1.0 - w.cos()) / 2.0 / a0;
-    let b1 = (1.0 - w.cos()) / a0;
-    let a1 = -2.0 * w.cos() / a0;
-    let a2 = (1.0 - alpha) / a0;
-    let (mut x1, mut x2, mut y1, mut y2) = (0.0, 0.0, 0.0, 0.0);
-    for sample in samples {
-        let y = b0 * *sample + b1 * x1 + b0 * x2 - a1 * y1 - a2 * y2;
-        (x2, x1, y2, y1) = (x1, *sample, y1, y);
-        *sample = y;
-    }
-}
+/// Decoded samples of each built-in sound: the two packs, each in
+/// `Sound::ALL`'s order.
+static DECODED: [[OnceLock<Arc<[i16]>>; 12]; 2] = [
+    [const { OnceLock::new() }; 12],
+    [const { OnceLock::new() }; 12],
+];
 
-/// A small, dark room for each ear: 10 ms of quiet, then low-passed noise
-/// fading by 60 dB in 0.3 s, at unit energy. The same every time.
-fn room() -> [Vec<f32>; 2] {
-    let mut seed: u32 = 7;
-    let mut uniform = move || {
-        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-        seed as f32 / 4_294_967_296.0
-    };
-    let silent = (0.010 * RATE as f32) as usize;
-    let length = (0.4 * RATE as f32) as usize;
-    std::array::from_fn(|_| {
-        let mut response = vec![0.0f32; silent + length];
-        for (index, sample) in response[silent..].iter_mut().enumerate() {
-            let time = index as f32 / RATE as f32;
-            let noise = (-2.0 * (1.0 - uniform()).ln()).sqrt() * (TAU * uniform()).cos();
-            *sample = noise * (-6.9 * time / 0.3).exp();
-        }
-        low_pass(&mut response[silent..], 2000.0);
-        let energy = response.iter().map(|sample| sample * sample).sum::<f32>();
-        response
-            .iter_mut()
-            .for_each(|sample| *sample /= energy.sqrt());
-        response
-    })
-}
-
-/// Where recorded sets are low-passed: the synthesized ones' 3 kHz would take
-/// the kalimba's ring and the flute's breath, so only the top goes.
-const SAMPLED_CUTOFF: f32 = 9000.0;
-
-/// How much of the room is heard against the sound itself.
-const ROOM: f32 = 0.07;
-
-/// The loudest sounds peak at a quarter of full scale, 12 dB under, so twice
-/// the volume, the slider's 200%, reaches it.
+/// The loudest built-in sounds play before any volume: 12 dB under full
+/// scale, so twice the volume, the slider's 200%, reaches it. A quieter
+/// sound stays as quiet.
+#[cfg(feature = "discord")]
 const PEAK: f32 = 0.25;
 
-/// `sound` in `set`, as interleaved stereo at 48 kHz peaking at [`PEAK`] less
-/// its own quieting, before any volume. It ends once 40 dB below its peak.
-pub fn render(set: SoundSet, sound: Sound) -> Vec<f32> {
-    let (notes, fade, loudness) = score(sound);
-    let last = notes.iter().fold(0.0f32, |last, note| last.max(note.0));
-    let mut dry = vec![0.0f32; ((last + 2.0) * RATE as f32) as usize];
-    for &(start, midi, velocity) in notes {
-        let hz = frequency(midi);
-        let first = (start * RATE as f32) as usize;
-        for (index, sample) in dry[first..].iter_mut().enumerate() {
-            *sample += velocity * voice(set, hz, index as f32 / RATE as f32, velocity, fade);
+/// Decodes an embedded sound file, at most `seconds` long, to 48 kHz
+/// interleaved stereo, lowered to [`PEAK`] if it's louder, and keeps it for
+/// reuse.
+pub(crate) fn decode_embedded(bytes: &[u8], seconds: f32) -> Arc<[i16]> {
+    #[cfg(feature = "discord")]
+    {
+        match crate::soundboard::decode_at_most(bytes, seconds) {
+            Ok(mut samples) => {
+                let peak = samples
+                    .iter()
+                    .map(|sample| sample.unsigned_abs())
+                    .max()
+                    .unwrap_or(0);
+                let most = (PEAK * f32::from(i16::MAX)) as u16;
+                if peak > most {
+                    let gain = f32::from(most) / f32::from(peak);
+                    for sample in &mut samples {
+                        *sample = (f32::from(*sample) * gain) as i16;
+                    }
+                }
+                samples.shrink_to_fit();
+                samples.into()
+            }
+            Err(error) => {
+                tracing::warn!(
+                    error = format!("{error:#}"),
+                    "could not decode a built-in sound"
+                );
+                Arc::from([])
+            }
         }
     }
-    low_pass(
-        &mut dry,
-        if set.recorded() {
-            SAMPLED_CUTOFF
-        } else {
-            3000.0
-        },
-    );
-
-    let room = room();
-    let length = (dry.len() + room[0].len()).next_power_of_two();
-    let mut planner = RealFftPlanner::<f32>::new();
-    let forward = planner.plan_fft_forward(length);
-    let inverse = planner.plan_fft_inverse(length);
-    let spectrum = |samples: &[f32]| {
-        let mut input = samples.to_vec();
-        input.resize(length, 0.0);
-        let mut output = forward.make_output_vec();
-        forward
-            .process(&mut input, &mut output)
-            .expect("buffers sized by the plan");
-        output
-    };
-    let sound = spectrum(&dry);
-    let wet: Vec<Vec<f32>> = room
-        .iter()
-        .map(|response| {
-            let mut product: Vec<_> = sound
-                .iter()
-                .zip(spectrum(response))
-                .map(|(a, b)| a * b * ROOM / length as f32)
-                .collect();
-            // Real signals' products are real at either end; rounding aside.
-            for end in [0, product.len() - 1] {
-                product[end].im = 0.0;
-            }
-            let mut output = inverse.make_output_vec();
-            inverse
-                .process(&mut product, &mut output)
-                .expect("buffers sized by the plan");
-            output
-        })
-        .collect();
-
-    let frames = dry.len() + room[0].len() - 1;
-    let mut stereo: Vec<f32> = (0..frames)
-        .flat_map(|frame| {
-            let dry = dry.get(frame).copied().unwrap_or(0.0);
-            [dry + wet[0][frame], dry + wet[1][frame]]
-        })
-        .collect();
-    let peak = stereo
-        .iter()
-        .fold(0.0f32, |peak, sample| peak.max(sample.abs()));
-    let end = stereo
-        .chunks(2)
-        .rposition(|frame| frame.iter().any(|sample| sample.abs() > peak * 0.01))
-        .map_or(0, |frame| frame + 1);
-    stereo.truncate(end * 2);
-    let gain = PEAK * 10f32.powf(loudness / 20.0) / peak;
-    let tail = end.min(RATE as usize / 20);
-    for (frame, pair) in stereo.chunks_mut(2).enumerate() {
-        let left = end - frame;
-        let fade = if left <= tail {
-            (left as f32 / tail as f32).powi(2)
-        } else {
-            1.0
-        };
-        pair.iter_mut().for_each(|sample| *sample *= gain * fade);
+    #[cfg(not(feature = "discord"))]
+    {
+        let _ = (bytes, seconds);
+        Arc::from([])
     }
-    stereo
+}
+
+/// The decoded samples for `sound` in `set`.
+fn pack_samples(set: SoundSet, sound: Sound) -> Arc<[i16]> {
+    DECODED[set.index()][sound.index()]
+        .get_or_init(|| decode_embedded(encoded(set, sound), 6.0))
+        .clone()
 }
 
 /// A volume slider's percentage, up to 200%, as a gain. Loudness is heard on a
@@ -435,7 +257,8 @@ pub fn gain(percent: u8) -> f32 {
 
 /// Plays `sound` once on `speaker`, a device id as in [`crate::voice::State`],
 /// or the default output, at `volume` from [`gain`]. It's made and played on a
-/// thread of its own, and overlaps any sound still playing.
+/// thread of its own, decoding the sound first if it hasn't been yet, and
+/// overlaps any sound still playing.
 pub fn play(set: SoundSet, sound: Sound, volume: f32, speaker: Option<&str>) {
     if volume <= 0.0 {
         return;
@@ -448,14 +271,7 @@ pub fn play(set: SoundSet, sound: Sound, volume: f32, speaker: Option<&str>) {
     let started = std::thread::Builder::new()
         .name("yapfast-sound".into())
         .spawn(move || {
-            let samples = render(set, sound).into_iter().map(|sample| sample * volume);
-            if let Err(error) = play_samples(samples, speaker.as_deref()) {
-                tracing::warn!(
-                    error = format!("{error:#}"),
-                    ?sound,
-                    "could not play a sound"
-                );
-            }
+            play_decoded(pack_samples(set, sound), volume, speaker.as_deref());
         });
     if let Err(error) = started {
         tracing::warn!(%error, "could not start a sound");
@@ -472,7 +288,7 @@ static PLAYING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize:
 /// Dropped while [`MOST_AT_ONCE`] are still playing.
 pub fn play_decoded(samples: Arc<[i16]>, volume: f32, speaker: Option<&str>) {
     use std::sync::atomic::Ordering;
-    if volume <= 0.0 {
+    if volume <= 0.0 || samples.is_empty() {
         return;
     }
     if PLAYING.fetch_add(1, Ordering::AcqRel) >= MOST_AT_ONCE {
@@ -527,34 +343,75 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sounds_are_short_quiet_and_fade_out() {
+    fn every_pack_sound_decodes_and_stays_within_yapfasts_peak() {
         for set in SoundSet::ALL {
             for sound in Sound::ALL {
-                let samples = render(set, sound);
+                let samples = pack_samples(set, sound);
+                assert!(!samples.is_empty(), "{set:?} {sound:?} decoded");
                 let seconds = samples.len() as f32 / 2.0 / RATE as f32;
                 assert!(
-                    (0.2..1.5).contains(&seconds),
+                    (0.1..=5.0).contains(&seconds),
                     "{set:?} {sound:?} lasts {seconds} s"
                 );
                 let peak = samples
                     .iter()
-                    .fold(0.0f32, |peak, sample| peak.max(sample.abs()));
-                let (_, _, loudness) = score(sound);
-                let expected = PEAK * 10f32.powf(loudness / 20.0);
+                    .map(|sample| sample.unsigned_abs())
+                    .max()
+                    .unwrap();
+                let most = (0.25 * f32::from(i16::MAX)) as u16 + 1;
                 assert!(
-                    (peak - expected).abs() < 1e-3,
+                    peak > 1000 && peak <= most,
                     "{set:?} {sound:?} peaks at {peak}"
-                );
-                assert!(
-                    samples[samples.len() - 2..].iter().all(|s| s.abs() < 1e-4),
-                    "{set:?} {sound:?} ends silent"
-                );
-                assert!(
-                    samples[..2].iter().all(|s| s.abs() < 1e-3),
-                    "{set:?} {sound:?} starts without a click"
                 );
             }
         }
+    }
+
+    #[test]
+    fn winter_swaps_discord_voice_sounds_and_keeps_the_others() {
+        for sound in [
+            Sound::Join,
+            Sound::Leave,
+            Sound::Mute,
+            Sound::Unmute,
+            Sound::Deafen,
+            Sound::Undeafen,
+        ] {
+            assert_ne!(
+                encoded(SoundSet::Winter, sound),
+                encoded(SoundSet::Discord, sound),
+                "{sound:?}"
+            );
+        }
+        for sound in [
+            Sound::Message,
+            Sound::Mention,
+            Sound::ViewerJoin,
+            Sound::ViewerLeave,
+            Sound::StreamStart,
+            Sound::StreamStop,
+        ] {
+            assert_eq!(
+                encoded(SoundSet::Winter, sound),
+                encoded(SoundSet::Discord, sound),
+                "{sound:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn older_sets_open_as_discord() {
+        for old in ["new_kalimba", "felt", "marimba", "rhodes", "glow", "flute"] {
+            let json = format!("\"{old}\"");
+            assert_eq!(
+                serde_json::from_str::<SoundSet>(&json).unwrap(),
+                SoundSet::Discord
+            );
+        }
+        assert_eq!(
+            serde_json::from_str::<SoundSet>("\"winter\"").unwrap(),
+            SoundSet::Winter
+        );
     }
 
     #[test]
@@ -564,9 +421,5 @@ mod tests {
         assert!((gain(50) - 0.25).abs() < 1e-6);
         assert_eq!(gain(200), 4.0);
         assert_eq!(gain(255), 4.0);
-        // Twice as loud as their peak is full scale, and no further.
-        let loudest = render(SoundSet::Felt, Sound::Join);
-        let peak = loudest.iter().fold(0.0f32, |peak, s| peak.max(s.abs()));
-        assert!(peak * gain(200) <= 1.0 + 1e-3);
     }
 }

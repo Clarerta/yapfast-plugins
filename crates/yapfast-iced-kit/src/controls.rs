@@ -2376,18 +2376,7 @@ mod tests {
                 460.0,
                 "a poll's duration",
             ),
-            (
-                &[
-                    "New Kalimba",
-                    "Felt piano",
-                    "Soft marimba",
-                    "Mellow Rhodes",
-                    "Glow",
-                    "Flute",
-                ],
-                520.0,
-                "Sounds' sets",
-            ),
+            (&["Discord", "Discord Winter"], 520.0, "Sounds' sets"),
             (
                 &["Never", "30 min", "1 hour", "4 hours", "Today"],
                 360.0,
