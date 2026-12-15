@@ -97,6 +97,7 @@ mod pictures;
 use yapfast_iced_kit::piece;
 mod place_menus;
 mod playback;
+mod plugins_prompt;
 mod polls;
 use yapfast_iced_kit::popover;
 use yapfast_iced_kit::renderer;
@@ -164,6 +165,7 @@ pub use desktop::{
 };
 /// The window the desktop's parts act on, by its handles.
 pub use iced::window::Window;
+pub use plugins_prompt::{Offer as PluginsOffer, ask as ask_plugins_update};
 pub use see_through::Backdrop;
 pub use settings::Build;
 

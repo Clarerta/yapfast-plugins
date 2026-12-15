@@ -787,6 +787,10 @@ impl App {
             Message::Call(event) => crate::call::update(self, event),
             Message::Settings(event) => self.settings_event(*event),
             Message::Updates(event) => crate::updates::update(self, event),
+            Message::PluginsUpdate(update) => {
+                crate::plugins_prompt::answer(update);
+                Task::none()
+            }
             Message::Keybinds(count, told) => crate::keybinds::keybinds_told(self, count, told),
             Message::ServerSettings(event) => self.server_settings_event(event),
             Message::ServerDialog(event) => {

@@ -476,6 +476,14 @@ impl App {
             keyboard::Key::Named(named) => Some(*named),
             _ => None,
         };
+        // The plugins update dialog is over everything: Escape is "later",
+        // and no other key reaches what's under it.
+        if crate::plugins_prompt::open() {
+            if named == Some(key::Named::Escape) {
+                crate::plugins_prompt::answer(false);
+            }
+            return Task::none();
+        }
         // The Slint build's emergency way back from a theme that made the window
         // difficult to use. This runs before any overlay takes keys, and
         // `Message::Pressed` has already mapped the physical T to Latin for

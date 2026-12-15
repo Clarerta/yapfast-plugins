@@ -63,6 +63,8 @@ impl App {
             system_theme(),
             drops,
             Self::shell_subscription(),
+            // The plugins update dialog arrives from the updater's thread.
+            Subscription::run(crate::plugins_prompt::wakes).map(|()| Message::Nothing),
         ];
         if !self.recording_keybind() {
             subscriptions.extend([zooms, crate::window_bar::history_keys()]);

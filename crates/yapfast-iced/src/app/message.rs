@@ -150,6 +150,8 @@ pub enum Message {
     Settings(Box<crate::settings::Event>),
     /// The update check's, which runs with Settings closed.
     Updates(crate::updates::Event),
+    /// The plugins update dialog answered: update now, or later.
+    PluginsUpdate(bool),
     /// The keybinds' watcher told where they work, or of a toggling one's
     /// press, by the watch's count.
     Keybinds(u64, crate::keybinds::Told),

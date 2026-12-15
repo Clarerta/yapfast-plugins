@@ -3,8 +3,8 @@
 //! At start, in the background, a release build asks GitHub for the newest
 //! published release of `Clarerta/yapfast-plugins`. When its tag is newer than this build's
 //! version, the release's `yapfast.exe` is downloaded to the temporary folder,
-//! checked against the release's `SHA256SUMS.txt`, and offered with a native
-//! prompt. Agreeing starts a helper copy of this program that waits for this
+//! checked against the release's `SHA256SUMS.txt`, and offered in a dialog
+//! inside the window. Agreeing starts a helper copy of this program that waits for this
 //! process to exit, swaps the executable (keeping the previous one beside it),
 //! and starts the new version. If the new version exits right away, the helper
 //! puts the previous one back. The old file is removed after the next start
@@ -59,6 +59,9 @@ struct Latest {
     prerelease: bool,
     #[serde(default)]
     assets: Vec<Asset>,
+    /// The release's notes; GitHub sends null when there are none.
+    #[serde(default)]
+    body: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -72,6 +75,7 @@ struct Available {
     tag: String,
     exe_url: String,
     sums_url: String,
+    notes: String,
 }
 
 /// Starts the background check when this is a release build and the person
@@ -113,11 +117,13 @@ async fn run(arguments: &[String]) -> Result<(), String> {
     let expected = sum_for(&sums, EXE_ASSET)
         .ok_or_else(|| format!("{SUMS_ASSET} has no sum for {EXE_ASSET}"))?;
     let new_exe = cached_or_download(&client, &available, &expected).await?;
-    let question = format!(
-        "Yapfast {} is available (you have v{}).\n\nUpdate and restart now?",
-        available.tag, current_text
-    );
-    if !ask(&question) {
+    // In the window itself; this thread waits for the answer.
+    let update = yapfast_iced::ask_plugins_update(yapfast_iced::PluginsOffer {
+        tag: available.tag,
+        current: current_text.to_owned(),
+        notes: available.notes,
+    });
+    if !update {
         return Ok(());
     }
     let mut command = Command::new(&program);
@@ -302,6 +308,7 @@ fn newer_release(latest: Latest, current: &Version) -> Result<Option<Available>,
         tag: latest.tag_name,
         exe_url,
         sums_url,
+        notes: latest.body.unwrap_or_default(),
     }))
 }
 
@@ -430,25 +437,6 @@ fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-fn ask(question: &str) -> bool {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        IDYES, MB_ICONQUESTION, MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO, MessageBoxW,
-    };
-    let question = wide(question);
-    let title = wide(PROMPT_TITLE);
-    // SAFETY: both pointers are NUL-terminated UTF-16 strings that outlive the
-    // call; a null owner window is allowed.
-    let answer = unsafe {
-        MessageBoxW(
-            std::ptr::null_mut(),
-            question.as_ptr(),
-            title.as_ptr(),
-            MB_YESNO | MB_ICONQUESTION | MB_TOPMOST | MB_SETFOREGROUND,
-        )
-    };
-    answer == IDYES
-}
-
 fn tell_error(message: &str) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         MB_ICONERROR, MB_OK, MB_SETFOREGROUND, MB_TOPMOST, MessageBoxW,
@@ -480,6 +468,7 @@ mod tests {
             tag_name: tag.into(),
             draft: false,
             prerelease: false,
+            body: None,
             assets: vec![
                 Asset {
                     name: EXE_ASSET.into(),

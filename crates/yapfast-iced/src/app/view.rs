@@ -641,6 +641,10 @@ impl App {
         if let Some(prompt) = crate::mfa::view(&self.mfa, self.ctx()) {
             layers = layers.push(self.popup(L(Layer::Mfa), prompt));
         }
+        // A newer plugins build, over every dialog.
+        if let Some(prompt) = crate::plugins_prompt::view(self) {
+            layers = layers.push(prompt);
+        }
         // A theme on trial's banner, over everything as Slint's is.
         if let Some(banner) = crate::settings::trial_banner(self.ctx()) {
             layers = layers.push(banner);
