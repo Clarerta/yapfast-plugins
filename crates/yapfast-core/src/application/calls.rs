@@ -39,7 +39,7 @@ pub(super) fn call_sounds(before: &voice::State, after: &voice::State) -> Vec<Ef
     sound.map(Effect::Sound).into_iter().collect()
 }
 
-/// Someone else already in the call going live, or ending their stream.
+/// This account or another participant going live or ending a stream.
 /// Those streaming as this account arrives, or as they arrive, make only the
 /// sound of joining, and those leaving mid-stream the sound of leaving, which
 /// come first.
@@ -49,6 +49,19 @@ fn stream_sound(before: &voice::State, after: &voice::State) -> Option<Sound> {
         || before.room != after.room
     {
         return None;
+    }
+    // Only the local sharing state confirms a successful start. The
+    // participant flag can arrive separately and must not play it twice.
+    let live = |state: &voice::State| {
+        state
+            .sharing
+            .as_ref()
+            .is_some_and(|share| share.phase == voice::SharePhase::Live)
+    };
+    match (live(before), live(after)) {
+        (false, true) => return Some(Sound::StreamStart),
+        (true, false) => return Some(Sound::StreamStop),
+        _ => {}
     }
     fn streaming(state: &voice::State) -> HashSet<&str> {
         state

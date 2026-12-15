@@ -75,9 +75,9 @@ pub enum Sound {
     ViewerJoin,
     /// Someone else stopped watching it.
     ViewerLeave,
-    /// Someone else in the call started streaming.
+    /// This account or another participant started streaming.
     StreamStart,
-    /// Someone else stopped streaming, staying in the call.
+    /// This account or another participant stopped streaming while in the call.
     StreamStop,
     /// Push-to-talk started transmitting.
     PttActivate,

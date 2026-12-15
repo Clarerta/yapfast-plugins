@@ -39,8 +39,8 @@ pub(super) const SOUND_NAMES: [&str; 14] = [
     "A mention",
     "Someone starts watching a stream",
     "Someone stops watching a stream",
-    "Someone starts streaming",
-    "Someone stops streaming",
+    "You or someone else starts streaming",
+    "You or someone else stops streaming",
     "Push to talk activate",
     "Push to talk deactivate",
 ];

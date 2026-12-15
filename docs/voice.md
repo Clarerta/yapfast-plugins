@@ -197,7 +197,9 @@ it's asked for, rather than once the call confirms it. Turning the microphone
 on as a call connects, for the unmute-on-join preference, makes no sound, since
 joining already did. While deafened, only deafening's own sounds play. A message
 in the conversation in front of you makes no sound, and nor does any on Do Not
-Disturb. Someone else starting or stopping watching this account's stream, or
+Disturb. Your own screen share plays the stream start sound once it goes
+live and the stop sound when it ends in the call. Cancelling the picker or
+a failed start plays neither. Someone else starting or stopping watching this account's stream, or
 the one it watches, plays Discord's stream viewer joined or left sound; a call
 sound at the same moment wins, and a stream starting or ending makes no viewer
 sound.

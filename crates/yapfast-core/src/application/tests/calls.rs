@@ -622,7 +622,18 @@ fn streams_sound_as_others_start_and_stop_watching() {
     };
     let mut heard = |state: voice::State| sounds(&app.apply(Event::Voice(state)));
     assert_eq!(heard(call(None, None)), [Sound::Join]);
-    // Going live, with no one watching yet, and someone starting.
+    // Choosing, cancellation and a failed start stay silent.
+    let pending = |phase| {
+        let mut state = call(Some(&[]), None);
+        state.sharing.as_mut().unwrap().phase = phase;
+        state
+    };
+    assert_eq!(heard(pending(voice::SharePhase::Choosing)), []);
+    assert_eq!(heard(call(None, None)), []);
+    assert_eq!(heard(pending(voice::SharePhase::Starting)), []);
+    assert_eq!(heard(call(None, None)), []);
+    assert_eq!(heard(pending(voice::SharePhase::Starting)), []);
+    assert_eq!(heard(call(Some(&[]), None)), [Sound::StreamStart]);
     assert_eq!(heard(call(Some(&[]), None)), []);
     assert_eq!(heard(call(Some(&["sam"]), None)), [Sound::ViewerJoin]);
     assert_eq!(heard(call(Some(&["sam"]), None)), []);
@@ -638,7 +649,8 @@ fn streams_sound_as_others_start_and_stop_watching() {
         heard(call(Some(&["kim"]), Some(&["me"]))),
         [Sound::ViewerLeave]
     );
-    // A stream ending makes no viewer sound.
+    // Stopping our stream with a viewer plays only the stream ending.
+    assert_eq!(heard(call(None, Some(&["me"]))), [Sound::StreamStop]);
     assert_eq!(heard(call(None, Some(&["me"]))), []);
 }
 
@@ -697,7 +709,7 @@ fn others_going_live_and_ending_sounds_but_not_as_anyone_comes_or_goes_streaming
     );
     // Kim leaving mid-stream makes only the sound of leaving.
     assert_eq!(heard(call(false, &[("sam", false)])), [Sound::Leave]);
-    // This account going live and ending makes none.
+    // The local participant flag alone never duplicates the sharing sound.
     assert_eq!(heard(call(true, &[("sam", false)])), []);
     assert_eq!(heard(call(false, &[("sam", false)])), []);
 }
