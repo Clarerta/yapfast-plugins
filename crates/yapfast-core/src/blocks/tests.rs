@@ -170,6 +170,18 @@ fn code_is_fenced_anywhere_and_drops_its_language() {
 }
 
 #[test]
+fn code_keeps_its_language() {
+    let blocks = split("```ansi\nx\n```\n> ```rust\n> y\n> ```").unwrap();
+    let languages: Vec<_> = blocks
+        .iter()
+        .map(|block| block.language.as_deref())
+        .collect();
+    assert_eq!(languages, [Some("ansi"), Some("rust")]);
+    let plain = split("```\ncode\n```").unwrap();
+    assert_eq!(plain[0].language, None);
+}
+
+#[test]
 fn code_loses_the_line_breaks_around_it() {
     assert_eq!(
         shown("a\n```\n\ncode\n\n```\nb"),

@@ -14,7 +14,7 @@ use std::ops::Range;
 
 use iced::{
     Color, Element, Font, Length, Padding,
-    border::Radius,
+    border::{Border, Radius},
     font::Style as FontStyle,
     widget::{Space, column, container, row, span, text::Span},
 };
@@ -52,6 +52,14 @@ pub struct Run {
     pub emoji: Option<(String, String)>,
     /// A word a search found, which its result highlights.
     pub highlight: bool,
+    /// An `ansi` code block's cell ground, `0xrrggbb`.
+    pub background: Option<u32>,
+    /// An `ansi` code block's underline.
+    pub underline: bool,
+    /// An `ansi` code block's inverse video.
+    pub inverse: bool,
+    /// An `ansi` code block's faint intensity.
+    pub dim: bool,
 }
 
 /// Whether a coloured link is a mention drawn on a pill: a person's, a
@@ -171,6 +179,10 @@ impl Run {
             && self.color == other.color
             && self.hidden == other.hidden
             && self.highlight == other.highlight
+            && self.background == other.background
+            && self.underline == other.underline
+            && self.inverse == other.inverse
+            && self.dim == other.dim
             && self.emoji.is_none()
             && other.emoji.is_none()
     }
@@ -246,6 +258,7 @@ pub fn parse(
         vec![Block {
             kind: Kind::Text,
             quoted: false,
+            language: None,
             runs: std::iter::once(0..markdown.len()).collect(),
         }]
     });
@@ -254,11 +267,19 @@ pub fn parse(
     for (index, block) in split.iter().enumerate() {
         let typed = block.text(markdown);
         let runs = if block.kind == Kind::Code {
-            vec![Run {
-                text: typed.into_owned(),
-                code: true,
-                ..Run::default()
-            }]
+            if block
+                .language
+                .as_deref()
+                .is_some_and(|language| language.eq_ignore_ascii_case("ansi"))
+            {
+                ansi_runs(&typed)
+            } else {
+                vec![Run {
+                    text: typed.into_owned(),
+                    code: true,
+                    ..Run::default()
+                }]
+            }
         } else {
             // The mentions in this block, at their places in its text.
             let here: Vec<Mentioned> = mentions
@@ -303,6 +324,313 @@ pub fn parse(
     Body {
         jumbo: only_emoji(&body.plain()),
         ..body
+    }
+}
+
+/// The sixteen fixed ANSI colours on a dark terminal, `0xrrggbb`: black, red,
+/// green, yellow, blue, magenta, cyan, white, then their bright halves.
+const ANSI_COLORS: [u32; 16] = [
+    0x000000, 0xcd3131, 0x0dbc79, 0xe5e510, 0x2472c8, 0xbc3fbc, 0x11a8cd, 0xe5e5e5, 0x666666,
+    0xf14c4c, 0x23d18b, 0xf5f543, 0x3b8eea, 0xd670d6, 0x29b8db, 0xffffff,
+];
+
+/// A style set by an `ansi` code block's SGR sequences.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct AnsiStyle {
+    fg: Option<u32>,
+    bg: Option<u32>,
+    bold: bool,
+    italic: bool,
+    strike: bool,
+    underline: bool,
+    inverse: bool,
+    dim: bool,
+}
+
+impl AnsiStyle {
+    fn run(&self, text: &str) -> Run {
+        Run {
+            text: text.to_owned(),
+            bold: self.bold,
+            italic: self.italic,
+            strike: self.strike,
+            code: true,
+            color: self.fg,
+            background: self.bg,
+            underline: self.underline,
+            inverse: self.inverse,
+            dim: self.dim,
+            ..Run::default()
+        }
+    }
+}
+
+/// Splits an `ansi` code block's text into runs, taking out its escape
+/// sequences and applying its SGR colours and styles.
+fn ansi_runs(text: &str) -> Vec<Run> {
+    let mut runs = Vec::new();
+    let mut style = AnsiStyle::default();
+    let mut plain = String::new();
+    let mut at = 0;
+    while at < text.len() {
+        let bytes = text.as_bytes();
+        let (escape_len, c1) = if bytes[at] == 0x1b {
+            (1, false)
+        } else if bytes[at] == 0xc2 && bytes.get(at + 1) == Some(&0x9b) {
+            (2, true)
+        } else {
+            let character = text[at..].chars().next().unwrap_or('\u{fffd}');
+            plain.push(character);
+            at += character.len_utf8();
+            continue;
+        };
+        let rest = &text[at + escape_len..];
+        let Some((consumed, sgr)) = ansi_escape(rest, c1) else {
+            at += escape_len;
+            continue;
+        };
+        if !plain.is_empty() {
+            push_ansi_run(&mut runs, style.run(&std::mem::take(&mut plain)));
+        }
+        if let Some(params) = sgr {
+            apply_sgr(&mut style, params);
+        }
+        at += escape_len + consumed;
+    }
+    if !plain.is_empty() {
+        push_ansi_run(&mut runs, style.run(&plain));
+    }
+    if runs.is_empty() {
+        runs.push(Run {
+            code: true,
+            ..Run::default()
+        });
+    }
+    runs
+}
+
+fn push_ansi_run(runs: &mut Vec<Run>, run: Run) {
+    if run.text.is_empty() {
+        return;
+    }
+    match runs.last_mut() {
+        Some(last) if last.same_style(&run) => last.text.push_str(&run.text),
+        _ => runs.push(run),
+    }
+}
+
+/// One escape sequence at `rest`: how many bytes it takes, and its SGR
+/// parameters when it is a colour/style sequence.
+fn ansi_escape(rest: &str, c1_csi: bool) -> Option<(usize, Option<&str>)> {
+    let bytes = rest.as_bytes();
+    if c1_csi {
+        return ansi_csi(bytes, 0);
+    }
+    match *bytes.first()? {
+        b'[' => ansi_csi(bytes, 1),
+        // OSC: ends with BEL or ST.
+        b']' => Some((control_string_end(bytes, 1), None)),
+        // DCS, SOS, PM and APC: end with ST.
+        b'P' | b'^' | b'_' => Some((control_string_end(bytes, 1), None)),
+        // Character set designation: one intermediate and one final byte.
+        b'(' | b')' | b'*' | b'+' | b'-' | b'.' | b'/' => {
+            Some((if bytes.len() >= 2 { 2 } else { 1 }, None))
+        }
+        // Other two-byte escapes, such as a reset.
+        0x30..=0x7e => Some((1, None)),
+        _ => None,
+    }
+}
+
+fn ansi_csi(bytes: &[u8], start: usize) -> Option<(usize, Option<&str>)> {
+    let mut at = start;
+    let params_start = at;
+    while at < bytes.len() && (0x30..=0x3f).contains(&bytes[at]) {
+        at += 1;
+    }
+    let params_end = at;
+    while at < bytes.len() && (0x20..=0x2f).contains(&bytes[at]) {
+        at += 1;
+    }
+    if at >= bytes.len() || !(0x40..=0x7e).contains(&bytes[at]) {
+        return None;
+    }
+    let params = (bytes[at] == b'm')
+        .then(|| std::str::from_utf8(&bytes[params_start..params_end]).ok())
+        .flatten();
+    Some((at + 1, params))
+}
+
+fn control_string_end(bytes: &[u8], start: usize) -> usize {
+    let mut at = start;
+    while at < bytes.len() {
+        if bytes[at] == 0x07 {
+            return at + 1;
+        }
+        if bytes[at] == 0x1b && bytes.get(at + 1) == Some(&b'\\') {
+            return at + 2;
+        }
+        at += 1;
+    }
+    bytes.len()
+}
+
+fn sgr_num(part: &str) -> Option<u16> {
+    if part.is_empty() {
+        Some(0)
+    } else {
+        part.parse().ok()
+    }
+}
+
+fn sgr_byte(part: &str) -> Option<u8> {
+    sgr_num(part).map(|value| value.min(255) as u8)
+}
+
+fn rgb(red: u8, green: u8, blue: u8) -> u32 {
+    (u32::from(red) << 16) | (u32::from(green) << 8) | u32::from(blue)
+}
+
+fn ansi_256(index: u8) -> u32 {
+    match index {
+        0..=15 => ANSI_COLORS[usize::from(index)],
+        16..=231 => {
+            let index = index - 16;
+            let level = |component: u8| {
+                if component == 0 {
+                    0
+                } else {
+                    55 + component * 40
+                }
+            };
+            rgb(level(index / 36), level((index / 6) % 6), level(index % 6))
+        }
+        _ => {
+            let gray = 8 + (index - 232) * 10;
+            rgb(gray, gray, gray)
+        }
+    }
+}
+
+fn colon_color(sub: &[&str]) -> Option<u32> {
+    match sgr_num(*sub.first()?)? {
+        5 => Some(ansi_256(sgr_byte(sub.get(1)?)?)),
+        2 => {
+            let (red, green, blue) = if sub.len() >= 5 {
+                (sub[2], sub[3], sub[4])
+            } else if sub.len() == 4 {
+                (sub[1], sub[2], sub[3])
+            } else {
+                return None;
+            };
+            Some(rgb(sgr_byte(red)?, sgr_byte(green)?, sgr_byte(blue)?))
+        }
+        _ => None,
+    }
+}
+
+fn apply_sgr(style: &mut AnsiStyle, params: &str) {
+    let parts: Vec<&str> = params.split(';').collect();
+    let mut at = 0;
+    while at < parts.len() {
+        let part = parts[at];
+        if part.contains(':') {
+            let sub: Vec<&str> = part.split(':').collect();
+            let code = sgr_num(sub[0]).unwrap_or(0);
+            match code {
+                38 | 48 => {
+                    if let Some(color) = colon_color(&sub[1..]) {
+                        if code == 38 {
+                            style.fg = Some(color);
+                        } else {
+                            style.bg = Some(color);
+                        }
+                    }
+                }
+                4 => {
+                    style.underline = sub
+                        .get(1)
+                        .and_then(|value| sgr_num(value))
+                        .is_none_or(|mode| mode != 0);
+                }
+                _ => apply_sgr_code(style, code),
+            }
+            at += 1;
+            continue;
+        }
+        let Some(code) = sgr_num(part) else {
+            at += 1;
+            continue;
+        };
+        match code {
+            38 | 48 => {
+                let is_fg = code == 38;
+                let color = match parts.get(at + 1).copied().and_then(sgr_num) {
+                    Some(5) => {
+                        let color = parts
+                            .get(at + 2)
+                            .and_then(|value| sgr_byte(value))
+                            .map(ansi_256);
+                        at += 3;
+                        color
+                    }
+                    Some(2) => {
+                        let channels = (
+                            parts.get(at + 2).and_then(|value| sgr_byte(value)),
+                            parts.get(at + 3).and_then(|value| sgr_byte(value)),
+                            parts.get(at + 4).and_then(|value| sgr_byte(value)),
+                        );
+                        at += 5;
+                        match channels {
+                            (Some(red), Some(green), Some(blue)) => Some(rgb(red, green, blue)),
+                            _ => None,
+                        }
+                    }
+                    _ => {
+                        at += 1;
+                        None
+                    }
+                };
+                if let Some(color) = color {
+                    if is_fg {
+                        style.fg = Some(color);
+                    } else {
+                        style.bg = Some(color);
+                    }
+                }
+            }
+            _ => {
+                apply_sgr_code(style, code);
+                at += 1;
+            }
+        }
+    }
+}
+
+fn apply_sgr_code(style: &mut AnsiStyle, code: u16) {
+    match code {
+        0 => *style = AnsiStyle::default(),
+        1 => style.bold = true,
+        2 => style.dim = true,
+        3 => style.italic = true,
+        4 | 21 => style.underline = true,
+        7 => style.inverse = true,
+        9 => style.strike = true,
+        22 => {
+            style.bold = false;
+            style.dim = false;
+        }
+        23 => style.italic = false,
+        24 => style.underline = false,
+        27 => style.inverse = false,
+        29 => style.strike = false,
+        30..=37 => style.fg = Some(ANSI_COLORS[usize::from(code - 30)]),
+        39 => style.fg = None,
+        40..=47 => style.bg = Some(ANSI_COLORS[usize::from(code - 40)]),
+        49 => style.bg = None,
+        90..=97 => style.fg = Some(ANSI_COLORS[usize::from(code - 90 + 8)]),
+        100..=107 => style.bg = Some(ANSI_COLORS[usize::from(code - 100 + 8)]),
+        _ => {}
     }
 }
 
@@ -590,6 +918,10 @@ fn inline(markdown: &str) -> Vec<Run> {
             color: style.colors.last().copied(),
             emoji: None,
             highlight: false,
+            background: None,
+            underline: false,
+            inverse: false,
+            dim: false,
         };
         match runs.last_mut() {
             Some(last) if last.same_style(&run) => last.text.push_str(text),
@@ -753,10 +1085,30 @@ impl<'c> crate::ctx::Ctx<'c> {
     /// A run as a span: its weight and slant, code in monospace on its
     /// ground, a link or mention in its colour, a covered spoiler blank on
     /// its cover.
-    pub fn run_span<'a>(self, run: &'a Run, ink: Color) -> Span<'a, &'a str, Font> {
+    pub fn run_span<'a>(
+        self,
+        run: &'a Run,
+        ink: Color,
+        code_block: bool,
+    ) -> Span<'a, &'a str, Font> {
         let theme = self.look.theme;
         let (role, font) = if run.code {
-            ("code", Font::MONOSPACE)
+            (
+                "code",
+                Font {
+                    weight: if run.bold {
+                        BOLD.weight
+                    } else {
+                        Font::MONOSPACE.weight
+                    },
+                    style: if run.italic {
+                        FontStyle::Italic
+                    } else {
+                        Font::MONOSPACE.style
+                    },
+                    ..Font::MONOSPACE
+                },
+            )
         } else {
             (
                 "body",
@@ -786,7 +1138,8 @@ impl<'c> crate::ctx::Ctx<'c> {
         }
         let mut piece = span(run.text.as_str())
             .font(themed)
-            .strikethrough(run.strike);
+            .strikethrough(run.strike)
+            .underline(run.underline);
         if let Some(link) = run.link.as_deref() {
             piece = piece.link(link);
         }
@@ -796,13 +1149,12 @@ impl<'c> crate::ctx::Ctx<'c> {
                 .background(theme.sunken)
                 .border(crate::style::round(3));
         }
-        if let Some(rgb) = run.color {
+        let mut foreground = if let Some(rgb) = run.color {
             let color = crate::style::hex(rgb);
-            piece = piece.color(color);
             // A mention of a person, a role or everyone, on a translucent
             // pill of its colour; other coloured text (a notice's names,
             // links and time) shows in the colour alone.
-            if run.link.as_deref().is_some_and(pilled) {
+            if !code_block && run.link.as_deref().is_some_and(pilled) {
                 piece = piece
                     .background(theme.token_colour("mention-chip", Color { a: 0.16, ..color }))
                     .border(crate::style::round(4))
@@ -813,16 +1165,36 @@ impl<'c> crate::ctx::Ctx<'c> {
                         right: 2.0,
                     });
             }
+            color
         } else if run.link.is_some() {
-            piece = piece.color(theme.link);
+            theme.link
         } else {
-            piece = piece.color(ink);
+            ink
+        };
+        let mut background = run.background.map(crate::style::hex);
+        if run.inverse {
+            let ground = background.unwrap_or(theme.panel);
+            background = Some(foreground);
+            foreground = ground;
         }
-        if run.code {
+        if run.dim {
+            foreground = Color {
+                a: foreground.a * 0.55,
+                ..foreground
+            };
+        }
+        piece = piece.color(foreground);
+        if run.code && !code_block {
             piece = piece
                 .background(theme.token_colour("code", theme.panel))
                 .border(crate::style::round(3))
                 .padding(Padding::from([0, 2]));
+        }
+        if let Some(background) = background {
+            piece = piece
+                .background(background)
+                .border(Border::default())
+                .padding(Padding::ZERO);
         }
         if run.highlight {
             piece = piece
@@ -880,7 +1252,7 @@ impl<'c> crate::ctx::Ctx<'c> {
                 .iter()
                 .enumerate()
                 .map(|(index, run)| {
-                    let span = self.run_span(run, ink);
+                    let span = self.run_span(run, ink, part.shape == Shape::Code);
                     if let Some((url, _)) = &run.emoji {
                         let playing = plays
                             .then(|| self.playing_emoji(url, side as u32, &self.pictures.players))
@@ -896,7 +1268,6 @@ impl<'c> crate::ctx::Ctx<'c> {
                     }
                     match part.shape {
                         Shape::Heading(_) => span.font(theme.font("headings", BOLD)),
-                        Shape::Code => span.background(Color::TRANSPARENT),
                         _ => span,
                     }
                 })
@@ -1170,6 +1541,97 @@ mod tests {
             ]
         );
         assert_eq!(body.parts[2].plain(), "let x;");
+    }
+
+    #[test]
+    fn an_ansi_code_block_is_coloured_and_has_no_escape_sequences() {
+        let body = parse(
+            "```ANSI\n\x1b[1;31mred\x1b[0m \x1b[38;5;46mgreen\x1b[0m \x1b[38;2;1;2;3mtrue\x1b[0m\n```",
+            &[],
+            0,
+            "m",
+            |_| false,
+        );
+        let part = &body.parts[0];
+        assert_eq!(part.shape, Shape::Code);
+        assert_eq!(part.plain(), "red green true");
+        let run = |text: &str| part.runs.iter().find(|run| run.text == text).unwrap();
+        let red = run("red");
+        assert!(red.bold && red.code);
+        assert_eq!(red.color, Some(ANSI_COLORS[1]));
+        assert_eq!(run("green").color, Some(ansi_256(46)));
+        assert_eq!(run("true").color, Some(0x010203));
+        assert!(part.runs.iter().all(|run| run.code));
+    }
+
+    #[test]
+    fn an_ansi_code_block_keeps_backgrounds_styles_and_resets() {
+        let body = parse(
+            "```ansi\n\x1b[2;37;40mname\x1b[0m \x1b[3;4;7;9;44mstyle\x1b[24;29m plain\x1b[22m\n```",
+            &[],
+            0,
+            "m",
+            |_| false,
+        );
+        let part = &body.parts[0];
+        assert_eq!(part.plain(), "name style plain");
+        let run = |text: &str| part.runs.iter().find(|run| run.text == text).unwrap();
+        let name = run("name");
+        assert!(name.dim && !name.bold);
+        assert_eq!(name.color, Some(ANSI_COLORS[7]));
+        assert_eq!(name.background, Some(ANSI_COLORS[0]));
+        let style = run("style");
+        assert!(style.italic && style.underline && style.inverse && style.strike);
+        assert_eq!(style.background, Some(ANSI_COLORS[4]));
+        let plain = run(" plain");
+        assert!(!plain.underline && !plain.strike && plain.italic && plain.inverse);
+        assert!(!plain.bold && !plain.dim);
+    }
+
+    #[test]
+    fn an_ansi_code_block_reads_colon_subparameters() {
+        let body = parse(
+            "```ansi\n\x1b[38:2::10:20:30;48:5:196mx\x1b[0m\n```",
+            &[],
+            0,
+            "m",
+            |_| false,
+        );
+        let x = &body.parts[0].runs[0];
+        assert_eq!(x.text, "x");
+        assert_eq!(x.color, Some(0x0a141e));
+        assert_eq!(x.background, Some(ansi_256(196)));
+    }
+
+    #[test]
+    fn an_ansi_code_block_drops_other_control_sequences() {
+        let body = parse(
+            "```ansi\n\x1b[2J\x1b]0;title\x07\x1b[1;32mok\n```",
+            &[],
+            0,
+            "m",
+            |_| false,
+        );
+        let part = &body.parts[0];
+        assert_eq!(part.plain(), "ok");
+        assert!(part.runs[0].bold);
+        assert_eq!(part.runs[0].color, Some(ANSI_COLORS[2]));
+    }
+
+    #[test]
+    fn ordinary_code_blocks_keep_their_text_including_escapes() {
+        let body = parse(
+            "```rust\n\x1b[31mlet x = 1;\x1b[0m\n```",
+            &[],
+            0,
+            "m",
+            |_| false,
+        );
+        let part = &body.parts[0];
+        assert_eq!(part.runs.len(), 1);
+        assert_eq!(part.plain(), "\x1b[31mlet x = 1;\x1b[0m");
+        let run = &part.runs[0];
+        assert!(run.code && run.color.is_none() && run.background.is_none() && !run.underline);
     }
 
     #[test]

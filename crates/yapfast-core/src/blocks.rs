@@ -27,6 +27,8 @@ pub struct Block {
     pub kind: Kind,
     /// Inside a quote, behind its bar.
     pub quoted: bool,
+    /// A fenced code block's language, as typed after its opening fence.
+    pub language: Option<String>,
     /// Where its text is in the message, without its markers: one run, or one
     /// a line in a quote of `> ` lines. The runs join with line breaks.
     pub runs: Vec<Range<usize>>,
@@ -77,9 +79,10 @@ pub fn split(markdown: &str) -> Option<Vec<Block>> {
     let mut blocks = Vec::new();
     for part in scan(markdown, true) {
         match part {
-            Part::Block(kind, range) => blocks.push(Block {
+            Part::Block(kind, range, language) => blocks.push(Block {
                 kind,
                 quoted: false,
+                language,
                 runs: vec![range],
             }),
             Part::Quote(lines) => quote(markdown, &lines, &mut blocks),
@@ -107,7 +110,7 @@ fn quote(markdown: &str, lines: &[Range<usize>], blocks: &mut Vec<Block>) {
     }
     let first = blocks.len();
     for part in scan(&text, false) {
-        if let Part::Block(kind, range) = part {
+        if let Part::Block(kind, range, language) = part {
             let runs = lines
                 .iter()
                 .zip(&starts)
@@ -122,6 +125,7 @@ fn quote(markdown: &str, lines: &[Range<usize>], blocks: &mut Vec<Block>) {
             blocks.push(Block {
                 kind,
                 quoted: true,
+                language,
                 runs,
             });
         }
@@ -130,13 +134,14 @@ fn quote(markdown: &str, lines: &[Range<usize>], blocks: &mut Vec<Block>) {
         blocks.push(Block {
             kind: Kind::Text,
             quoted: true,
+            language: None,
             runs: Vec::new(),
         });
     }
 }
 
 enum Part {
-    Block(Kind, Range<usize>),
+    Block(Kind, Range<usize>, Option<String>),
     /// A quote's lines, each without its `> `; `>>> ` makes one of the rest.
     Quote(Vec<Range<usize>>),
 }
@@ -161,7 +166,7 @@ fn scan(text: &str, quotes: bool) -> Vec<Part> {
             } else {
                 end
             };
-            parts.push(Part::Block(Kind::Text, start..end));
+            parts.push(Part::Block(Kind::Text, start..end, None));
         }
     };
     while at < text.len() {
@@ -184,7 +189,7 @@ fn scan(text: &str, quotes: bool) -> Vec<Part> {
             }
             if let Some((kind, content, end)) = heading(text, at, fresh) {
                 flush(&mut parts, start, at);
-                parts.push(Part::Block(kind, content));
+                parts.push(Part::Block(kind, content, None));
                 (start, at, fresh) = (end, end, true);
                 continue;
             }
@@ -206,9 +211,9 @@ fn scan(text: &str, quotes: bool) -> Vec<Part> {
                 }
             }
             b'`' => {
-                if let Some((content, end)) = code(text, at) {
+                if let Some((content, end, language)) = code(text, at) {
                     flush(&mut parts, start, at);
-                    parts.push(Part::Block(Kind::Code, content));
+                    parts.push(Part::Block(Kind::Code, content, language));
                     // The line break after the fence ends the block.
                     at = if bytes.get(end) == Some(&b'\n') {
                         end + 1
@@ -316,8 +321,8 @@ fn quoted(text: &str, at: usize) -> Option<(Vec<Range<usize>>, usize)> {
 }
 
 /// Fenced code at `at`: its content's range, without the language or the
-/// line breaks at either end, and where the closing fence ends.
-fn code(text: &str, at: usize) -> Option<(Range<usize>, usize)> {
+/// line breaks at either end, where the closing fence ends, and its language.
+fn code(text: &str, at: usize) -> Option<(Range<usize>, usize, Option<String>)> {
     let open = at + 3;
     if !text[at..].starts_with("```") {
         return None;
@@ -328,10 +333,12 @@ fn code(text: &str, at: usize) -> Option<(Range<usize>, usize)> {
         .count();
     let with_language = (language > 0 && text.as_bytes().get(open + language) == Some(&b'\n'))
         .then_some(open + language + 1);
-    with_language
-        .into_iter()
-        .chain([open])
-        .find_map(|start| fenced(text, start))
+    with_language.into_iter().chain([open]).find_map(|start| {
+        fenced(text, start).map(|(range, end)| {
+            let language = (start != open).then(|| text[open..open + language].to_owned());
+            (range, end, language)
+        })
+    })
 }
 
 /// Code from `start` to the next fence, at least a character of it, less

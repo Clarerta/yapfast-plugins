@@ -782,7 +782,7 @@ impl<M> Widget<M, Theme, Renderer> for Piece<'_, M> {
         let translation = bounds.position() - Point::ORIGIN;
         for (index, span) in self.spans.iter().enumerate() {
             let under = hovered == Some(index);
-            if span.highlight.is_none() && !span.strikethrough && !under {
+            if span.highlight.is_none() && !span.strikethrough && !span.underline && !under {
                 continue;
             }
             // Only what shows of the paragraph: one that doesn't wrap runs
@@ -830,7 +830,7 @@ impl<M> Widget<M, Theme, Renderer> for Piece<'_, M> {
                         color,
                     );
                 };
-                if under {
+                if under || span.underline {
                     line(baseline - size * 0.08);
                 }
                 if span.strikethrough {

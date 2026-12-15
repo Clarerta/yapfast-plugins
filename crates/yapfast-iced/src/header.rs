@@ -404,7 +404,7 @@ fn topic_line<'a>(ctx: crate::ctx::Ctx<'a>, topic: &'a Body) -> Element<'a, Mess
         .parts
         .iter()
         .flat_map(|part| &part.runs)
-        .map(|run| ctx.run_span(run, ink))
+        .map(|run| ctx.run_span(run, ink, false))
         .collect();
     Piece::new(spans, usize::MAX, 0, Message::Link, Message::Select)
         .unlined(yapfast_core::emoji::card::LINK)
