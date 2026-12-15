@@ -2911,7 +2911,12 @@ fn a_search_leaves_out_what_this_account_has_no_row_for() {
         !shows(&app, "Soundboard volume"),
         "Discord isn't linked, so Sounds has no soundboard"
     );
-    assert!(shows(&app, "No settings match \"soundboard\"."));
+    // The local plugin can be configured before linking Discord.
+    assert!(shows(&app, "Plugins") && shows(&app, "Soundboard"));
+    let _ = app.update(crate::app::settings(Event::Search(
+        "soundboard volume".into(),
+    )));
+    assert!(shows(&app, "No settings match \"soundboard volume\"."));
 }
 
 /// A card offers Reset once one of its settings isn't at its default, and
@@ -3087,4 +3092,44 @@ fn themes_settings_are_found_and_reset_like_the_others() {
     });
     assert!(!app.layout.theme_transitions);
     assert_eq!(stored(&folder)["theme_transitions"], false);
+}
+
+#[test]
+fn plugins_share_settings_persist_and_reset_by_category() {
+    let (mut app, folder) = preview();
+    open(&mut app, Section::Plugins);
+    assert!(shows(&app, "3 of 5 built-in plugins enabled"));
+    for label in [
+        "MessageLogger",
+        "ShowHiddenChannels",
+        "FakeDeafen",
+        "Soundboard",
+        "Voice Overlay",
+    ] {
+        interact(&mut app, |ui| {
+            ui.click(label).expect("plugin switch");
+        });
+    }
+    assert!(shows(&app, "2 of 5 built-in plugins enabled"));
+    let saved = stored(&folder);
+    assert_eq!(saved["message_log"], false);
+    assert_eq!(saved["show_hidden_channels"], true);
+    assert_eq!(saved["plugin_fake_deafen"], false);
+    assert_eq!(saved["plugin_soundboard"], false);
+    assert_eq!(saved["voice_overlay"], true);
+    let mut app = start(&folder, true);
+    open(&mut app, Section::Plugins);
+    assert!(shows(&app, "2 of 5 built-in plugins enabled"));
+    for _ in 0..2 {
+        interact(&mut app, |ui| {
+            let at = super::last(ui, "Reset");
+            ui.point_at(at);
+            let _ = ui.simulate(iced_test::simulator::click());
+        });
+    }
+    assert!(!shows(&app, "Reset"));
+    assert!(shows(&app, "3 of 5 built-in plugins enabled"));
+    assert!(app.layout.prefs.message_log_settings().enabled);
+    assert!(!app.layout.prefs.show_hidden_channels);
+    assert!(!app.layout.voice.voice_overlay);
 }

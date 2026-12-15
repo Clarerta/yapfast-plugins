@@ -147,6 +147,7 @@ pub enum Section {
     Games,
     ConnectedApps,
     Keybinds,
+    Plugins,
     About,
 }
 
@@ -178,6 +179,7 @@ impl Section {
             Section::Games => "Game Activity",
             Section::ConnectedApps => "Connected Apps",
             Section::Keybinds => "Keybinds",
+            Section::Plugins => "Plugins",
             Section::About => "About",
         }
     }
@@ -200,6 +202,7 @@ impl Section {
             Section::Games => Icon::Play,
             Section::ConnectedApps => Icon::Chain,
             Section::Keybinds => Icon::Keyboard,
+            Section::Plugins => Icon::Star,
             Section::About => Icon::Help,
         }
     }
@@ -227,6 +230,7 @@ const GROUPS: [(&str, &[Section]); 4] = [
             Section::Notifications,
             Section::Sounds,
             Section::Keybinds,
+            Section::Plugins,
             Section::Accessibility,
             Section::LanguageTime,
         ],
@@ -1147,6 +1151,7 @@ impl<'a> Page<'a> {
             Section::Games => self.games_page(),
             Section::ConnectedApps => self.connected_apps_page(),
             Section::Keybinds => self.keybinds_page(),
+            Section::Plugins => self.plugins_page(),
             Section::About => self.about_page(),
         };
         let line = bar(theme.line, Length::Fill, 1);

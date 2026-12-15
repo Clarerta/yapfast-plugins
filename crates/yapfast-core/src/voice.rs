@@ -464,7 +464,7 @@ pub enum Command {
     DeafenUnmuted,
     /// Turns on or off telling Discord this account is deafened, without
     /// stopping the sound or the microphone.
-    FakeDeafen,
+    FakeDeafen(bool),
     Devices,
     Microphone(String),
     Speaker(String),
@@ -487,7 +487,10 @@ pub enum Command {
     SwitchLive,
     StopLive,
     /// Play the soundboard sound with this id for everyone in the call.
-    Soundboard(String),
+    Soundboard {
+        id: String,
+        allow_microphone: bool,
+    },
     /// Play the soundboard sound with this id here only, to hear it first.
     PreviewSound(String),
     /// Add the soundboard sound with this id to the account's favourites,

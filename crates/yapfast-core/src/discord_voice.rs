@@ -701,8 +701,8 @@ pub(crate) async fn call(
                             hearing.set_deafened(true);
                             Watch::hear(&mut watches, false);
                         }
-                        Some(Command::FakeDeafen) => {
-                            state.fake_deafened = !state.fake_deafened;
+                        Some(Command::FakeDeafen(on)) => {
+                            state.fake_deafened = on;
                             state.warning = state.fake_deafened.then(|| "Fake deafen is on: others see you deafened, but you hear them.".into());
                         }
                         Some(Command::Devices) => { let _ = devices(state); }
@@ -805,7 +805,7 @@ pub(crate) async fn call(
                         }
                         // Played here at once, as Discord's client does,
                         // which leaves out the effect Discord sends back.
-                        Some(Command::Soundboard(id)) => {
+                        Some(Command::Soundboard { id, allow_microphone }) => {
                             let server_muted = state.participants.iter().any(|person| person.local && (person.server_muted || person.speaking_blocked));
                             let snapshot = discord_states.borrow().clone();
                             let found = soundboard.find(&snapshot, &me, guild, &channel, &id);
@@ -821,6 +821,9 @@ pub(crate) async fn call(
                                             let _ = events.send(SoundEvent::Refused(format!("Discord didn't play {}: {error}", sound.name)));
                                         }
                                     });
+                                } else if !allow_microphone {
+                                    state.error = Some("This sound needs microphone playback. Enable Soundboard in Settings → Plugins.".into());
+                                    snapshots.send_replace(state.clone());
                                 } else if capture.is_some() {
                                     // Discord's soundboard would refuse this sound
                                     // without Nitro (or the server lacks its boosts),

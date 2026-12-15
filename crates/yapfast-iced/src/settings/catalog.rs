@@ -62,6 +62,8 @@ pub enum Card {
     Performance,
     Network,
     Developer,
+    PluginChat,
+    PluginVoice,
     DiscordSync,
     Games,
     Updates,
@@ -103,6 +105,8 @@ impl Card {
             Card::Startup => "Starting and closing",
             Card::Performance => "Performance",
             Card::Developer => "Developer",
+            Card::PluginChat => "Chat",
+            Card::PluginVoice => "Voice & calls",
             Card::DiscordSync => "Privacy and sync",
             Card::Games => "Sharing",
             Card::Updates => "Updates",
@@ -130,6 +134,7 @@ impl Card {
             Card::ThemeApplied | Card::ThemeMotion => Section::Themes,
             Card::AppIcon | Card::TitleBar | Card::SeeThrough | Card::Startup => Section::Window,
             Card::Performance | Card::Network | Card::Developer => Section::Advanced,
+            Card::PluginChat | Card::PluginVoice => Section::Plugins,
             Card::DiscordSync => Section::Discord,
             Card::Games => Section::Games,
             Card::Updates => Section::About,
@@ -443,6 +448,16 @@ catalog! {
     LogLevel in Developer: "Log level", "How much Yapfast writes to its log.", "", "diagnostics debug";
 
     // Discord.
+    PluginLog in PluginChat: "MessageLogger",
+        "Keep deleted messages and earlier edits in the encrypted cache for 30 days.", "", "history deleted messages";
+    PluginHidden in PluginChat: "ShowHiddenChannels",
+        "Show locked channels in the sidebar. Channel permissions still apply.", "", "hidden channels";
+    PluginDeafen in PluginVoice: "FakeDeafen",
+        "Show a button to appear deafened while still hearing the call.", "FakeDeafen does not mute your microphone. Turning this plugin off also turns off the active mode.", "fake deafen";
+    PluginSoundboard in PluginVoice: "Soundboard",
+        "Play sounds through your microphone when native playback is unavailable.", "People in the call can hear these sounds. Native Discord soundboard playback works with this plugin off.", "microphone sounds";
+    PluginOverlay in PluginVoice: "Voice Overlay",
+        "Show who is speaking over your game. Choose its position in Voice & Video.", "", "voiceoverlay speaker";
     HiddenChannels in DiscordSync: "Show channels you can't access",
         "They appear locked. Server admins hid them on purpose.", "", "";
     MessageLog in DiscordSync: "Keep a log of deleted and edited messages",
@@ -869,8 +884,13 @@ pub fn restore(key: Key, layout: &Layout, state: &AppState) -> Vec<Event> {
         Key::CloseToTray => back_on(prefs.close_to_tray, Pref::CloseToTray),
         Key::MultipleWindows => back_off(prefs.multiple_windows, Pref::MultipleWindows),
         Key::DeveloperMode => back_off(layout.developer_mode, Pref::DeveloperMode),
-        Key::HiddenChannels => back_off(prefs.show_hidden_channels, Pref::ShowHiddenChannels),
-        Key::MessageLog => back_on(prefs.message_log, Pref::MessageLog),
+        Key::PluginDeafen => back_on(prefs.plugin_fake_deafen, Pref::PluginDeafen),
+        Key::PluginSoundboard => back_on(prefs.plugin_soundboard, Pref::PluginSoundboard),
+        Key::PluginOverlay if voice.voice_overlay => call(Voice::VoiceOverlay(false)),
+        Key::PluginHidden | Key::HiddenChannels => {
+            back_off(prefs.show_hidden_channels, Pref::ShowHiddenChannels)
+        }
+        Key::PluginLog | Key::MessageLog => back_on(prefs.message_log, Pref::MessageLog),
         Key::MessageLogOwn => back_off(prefs.message_log_own.unwrap_or(false), Pref::MessageLogOwn),
         Key::MessageLogBots => back_off(
             prefs.message_log_bots.unwrap_or(false),
@@ -911,6 +931,12 @@ mod tests {
     fn a_search_finds_settings_by_their_words_card_and_page() {
         let labels = |query: &str| -> Vec<&str> { found(query).map(|entry| entry.label).collect() };
         assert_eq!(labels("room echo"), ["Take out your room's echo"]);
+        assert_eq!(
+            found("plugins")
+                .filter(|row| row.card.section() == Section::Plugins)
+                .count(),
+            5
+        );
         assert!(labels("ptt").contains(&"Push to talk keybind"));
         assert!(labels("noise").contains(&"Noise suppression strength"));
         // A card's title finds its settings, and so does a page's.

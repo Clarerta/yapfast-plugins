@@ -1292,9 +1292,10 @@ fn call_controls(app: &App) -> Element<'_, Message> {
     let mic_action = (ready && !speaking_blocked).then_some(Message::Call(Event::Mute));
     let when = |message: Message| ready.then_some(message);
     // Discord calls only: other services are not told either way.
-    let can_fake = voice.room.as_deref().is_some_and(|room| {
-        yapfast_core::network::Network::of(room) == yapfast_core::network::Network::Discord
-    });
+    let can_fake = app.layout.prefs.plugin_fake_deafen.unwrap_or(true)
+        && voice.room.as_deref().is_some_and(|room| {
+            yapfast_core::network::Network::of(room) == yapfast_core::network::Network::Discord
+        });
     let fake_label = if voice.fake_deafened {
         "Turn off fake deafen"
     } else {

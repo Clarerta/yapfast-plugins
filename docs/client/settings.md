@@ -240,6 +240,11 @@ place leads to the page and no further.
   use the whole profile card as their hover area. Discord's UI density, Color &
   Contrast, Always underline links and Minimum notification duration aren't
   there; its Display Name Styles is Appearance's Show name styles.
+- Plugins exposes the built-in MessageLogger, ShowHiddenChannels, FakeDeafen,
+  Soundboard microphone playback and Voice Overlay switches. The settings
+  search, card resets and enabled count use the same preferences as the
+  original pages. Disabling FakeDeafen clears it in the current call.
+  Native Discord soundboard playback remains available.
 - Notifications: desktop notifications, what they show of a message and,
   on Windows, the taskbar's flash.
 - Sounds (`pages/sounds.rs`) has a dropdown for Discord or Discord Winter (which

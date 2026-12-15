@@ -35,6 +35,7 @@ pub use games::{block_game, open_detected_games_menu};
 mod language_time;
 mod messages;
 mod notifications;
+mod plugins;
 pub(super) mod profiles;
 pub(super) mod sounds;
 mod window;
@@ -95,6 +96,8 @@ pub enum Pref {
     MultipleWindows(bool),
     LogLevel(yapfast_core::logging::LogLevel),
     DeveloperMode(bool),
+    PluginDeafen(bool),
+    PluginSoundboard(bool),
     ShowHiddenChannels(bool),
     MessageLog(bool),
     MessageLogOwn(bool),
@@ -437,6 +440,19 @@ impl Settings {
             Pref::DeveloperMode(on) => {
                 cx.layout.developer_mode = on;
                 cx.keep("developer_mode", on);
+            }
+            Pref::PluginDeafen(on) => {
+                prefs.plugin_fake_deafen = Some(on);
+                cx.keep("plugin_fake_deafen", on);
+                if !on && cx.state().voice.fake_deafened {
+                    cx.dispatch(Action::Voice(yapfast_core::voice::Command::FakeDeafen(
+                        false,
+                    )));
+                }
+            }
+            Pref::PluginSoundboard(on) => {
+                prefs.plugin_soundboard = Some(on);
+                cx.keep("plugin_soundboard", on);
             }
             Pref::ShowHiddenChannels(on) => {
                 prefs.show_hidden_channels = on;

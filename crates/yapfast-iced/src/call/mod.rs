@@ -325,7 +325,10 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         }
         Event::Mute => Action::Voice(Command::Mute(!voice.muted)),
         Event::Deafen => Action::Voice(Command::Deafen(!voice.deafened)),
-        Event::FakeDeafen => Action::Voice(Command::FakeDeafen),
+        Event::FakeDeafen if app.layout.prefs.plugin_fake_deafen.unwrap_or(true) => {
+            Action::Voice(Command::FakeDeafen(!voice.fake_deafened))
+        }
+        Event::FakeDeafen => return Task::none(),
         // A click while the camera starts cancels it.
         Event::Camera => Action::Voice(Command::Video(
             voice.camera_phase == voice::CameraPhase::Off,
@@ -453,7 +456,10 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             choose_suppressor(app, suppressor);
             return Task::none();
         }
-        Event::Play(sound) => Action::Voice(Command::Soundboard(sound)),
+        Event::Play(sound) => Action::Voice(Command::Soundboard {
+            id: sound,
+            allow_microphone: app.layout.prefs.plugin_soundboard.unwrap_or(true),
+        }),
         Event::Preview(sound) => Action::Voice(Command::PreviewSound(sound)),
         Event::Favorite(sound, on) => Action::Voice(Command::FavoriteSound(sound, on)),
         Event::Volume(stream, value, done) => {

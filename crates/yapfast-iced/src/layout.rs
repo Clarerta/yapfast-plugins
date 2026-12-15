@@ -346,6 +346,9 @@ pub struct Prefs {
     /// Discord: channels this account can't see listed locked, reading
     /// marked on Discord, idle shown while away.
     pub show_hidden_channels: bool,
+    /// Existing installs keep the call controls and soundboard behaviour.
+    pub plugin_fake_deafen: Option<bool>,
+    pub plugin_soundboard: Option<bool>,
     pub sync_discord_reads: Option<bool>,
     pub show_idle: Option<bool>,
     /// The message log: on unless turned off, keeping deleted messages and
