@@ -457,9 +457,13 @@ pub(crate) fn client() -> Result<reqwest::Client, String> {
 
 /// Asks GitHub for the releases: one request, with no account or identifier
 /// beyond the program's name and version.
-pub async fn check() -> Result<Vec<Release>, String> {
+pub async fn check(nightlies: bool) -> Result<Vec<Release>, String> {
     let response = client()?
-        .get(RELEASES)
+        .get(if nightlies {
+            RELEASES
+        } else {
+            "https://api.github.com/repos/yapfast/yapfast/releases/latest"
+        })
         .header("Accept", "application/vnd.github+json")
         .timeout(std::time::Duration::from_secs(20))
         .send()
@@ -467,7 +471,19 @@ pub async fn check() -> Result<Vec<Release>, String> {
         .and_then(|response| response.error_for_status())
         .map_err(|error| error.without_url().to_string())?;
     let body = response.bytes().await.map_err(|error| error.to_string())?;
-    parse_releases(&body).map_err(|error| error.to_string())
+    if nightlies {
+        return parse_releases(&body).map_err(|error| error.to_string());
+    }
+    // GitHub returns one object for /latest and an array for /releases.
+    let mut list = Vec::with_capacity(body.len() + 2);
+    list.push(b'[');
+    list.extend_from_slice(&body);
+    list.push(b']');
+    let releases = parse_releases(&list).map_err(|error| error.to_string())?;
+    if releases.len() != 1 || !releases[0].version.pre.is_empty() {
+        return Err("Expected a stable YapFast release".into());
+    }
+    Ok(releases)
 }
 
 #[cfg(test)]

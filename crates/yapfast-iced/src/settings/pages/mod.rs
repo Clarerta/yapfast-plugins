@@ -3,7 +3,7 @@
 //! Activity; and what their preferences do when changed.
 
 use iced::{
-    Alignment, Element, Length,
+    Alignment, Element, Length, Padding,
     widget::{column, container, row, text},
 };
 use yapfast_core::{
@@ -11,14 +11,13 @@ use yapfast_core::{
     sounds::{Sound, SoundSet},
 };
 
-use super::{Event, Page, Settings};
+use super::{Event, Key, Page, Settings};
 use crate::{
     app::Message,
     ctx::{Cx, Pref as Shown, Request},
     desktop::Autostart,
     fonts::BOLD,
-    form::switch,
-    layout::Animate,
+    layout::{Animate, AnimationKind},
 };
 
 mod about;
@@ -26,23 +25,34 @@ mod accessibility;
 pub(super) use accessibility::choose_reduced_motion;
 pub use accessibility::system_motion;
 mod account;
-pub(super) use account::BLOCKED_STEP;
+pub(super) use account::{BLOCKED_STEP, USERNAME_FIELD};
 mod advanced;
+mod connected_apps;
+pub use connected_apps::{AppsEvent, AppsView};
 mod discord;
 mod games;
 pub use games::{block_game, open_detected_games_menu};
+mod language_time;
 mod messages;
 mod notifications;
+pub(super) mod profiles;
 pub(super) mod sounds;
+mod window;
+pub use sounds::entrance_pictures;
 
 /// The choices of Accessibility's animations, in the order they show.
-const ANIMATES: [Animate; 3] = [Animate::Focused, Animate::Always, Animate::Never];
+const ANIMATES: [Animate; 4] = [
+    Animate::Focused,
+    Animate::Always,
+    Animate::Never,
+    Animate::Hover,
+];
 
 /// A preference changed, by a switch, a choice or a slider (with whether
 /// the slider was let go, when it's kept).
 #[derive(Clone, Debug)]
 pub enum Pref {
-    TwelveHour(bool),
+    TimeFormat(Option<bool>),
     Seconds(bool),
     DateFormat(usize),
     /// Accessibility's text size in chat, in pixels, as it's dragged; and
@@ -50,8 +60,16 @@ pub enum Pref {
     TextPx(u8),
     KeepTextPx,
     Animate(usize),
+    AnimateKind(AnimationKind, bool),
     ReducedMotion(bool),
     ScrollSpeed(usize),
+    /// Accessibility's Chat Message Display: Compact, or Default.
+    CompactDisplay(bool),
+    /// Space Between Message Groups, in pixels, as its slider moves;
+    /// none, the display's own again.
+    GroupSpacing(Option<u8>),
+    /// Messages' Show user avatars, in Compact.
+    CompactAvatars(bool),
     SyncReducedMotion(bool),
     LinkPreviews(bool),
     CollapseLong(bool),
@@ -59,6 +77,7 @@ pub enum Pref {
     ReactionDigits(bool),
     DmSearchSwitcher(bool),
     BoostGems(bool),
+    BoostGoal(bool),
     ShareTyping(bool),
     ReplyPing(bool),
     StripTracking(bool),
@@ -74,6 +93,7 @@ pub enum Pref {
     EnhancedLivePreview(bool),
     CloseToTray(bool),
     MultipleWindows(bool),
+    LogLevel(yapfast_core::logging::LogLevel),
     DeveloperMode(bool),
     ShowHiddenChannels(bool),
     MessageLog(bool),
@@ -123,15 +143,31 @@ pub enum Net {
     Proxy(String),
 }
 
+/// What the "Change your username" dialog holds while open; `submitted`
+/// once Done sent it, so the dialog closes when Discord takes it.
+#[derive(Clone, Debug, Default)]
+pub struct UsernameDraft {
+    pub username: String,
+    pub password: String,
+    pub submitted: bool,
+}
+
 /// My account's and the Discord page's buttons.
 #[derive(Clone, Debug)]
 pub enum AccountEvent {
     Reconnect,
     CustomStatus,
+    EditUsername,
+    CancelUsername,
+    UsernameInput(String),
+    PasswordInput(String),
+    SaveUsername,
     SignOut,
     Unlink,
     Unblock(String),
     MoreBlocked,
+    Unignore(String),
+    MoreIgnored,
     Open(&'static str),
 }
 
@@ -149,11 +185,24 @@ pub struct GameDraft {
     pub blocked_invalid: bool,
 }
 
+/// The Game Activity fields an executable can be browsed for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GameField {
+    /// A custom game's executable.
+    Custom,
+    /// A program never shown as a game.
+    Blocked,
+}
+
 #[derive(Clone, Debug)]
 pub enum GameEvent {
     Show(bool),
     Executable(String),
     Name(String),
+    /// The system's file dialog opens to choose an executable for a field,
+    /// and what it gave: the executable as kept (`games::picked_executable`).
+    Browse(GameField),
+    Picked(GameField, String),
     Edit(usize),
     Remove(usize),
     Save,
@@ -178,10 +227,16 @@ impl Settings {
     pub(in crate::settings) fn pref(&mut self, pref: Pref, cx: &mut Cx<'_>) {
         let prefs = &mut cx.layout.prefs;
         match pref {
-            Pref::TwelveHour(on) => {
-                prefs.twelve_hour_clock = on;
+            Pref::LogLevel(level) => {
+                self.open = None;
+                prefs.log_level = Some(level);
+                yapfast_core::logging::set_desktop_level(level);
+                cx.keep("log_level", level);
+            }
+            Pref::TimeFormat(choice) => {
+                prefs.twelve_hour_clock = choice;
                 prefs.apply_clock();
-                cx.keep("twelve_hour_clock", on);
+                cx.keep("twelve_hour_clock", choice);
                 cx.request(Request::Changed(Shown::Clock));
             }
             Pref::Seconds(on) => {
@@ -190,6 +245,7 @@ impl Settings {
                 cx.request(Request::Changed(Shown::Clock));
             }
             Pref::DateFormat(index) => {
+                self.open = None;
                 prefs.date_format = Some(index as i32);
                 prefs.apply_clock();
                 cx.keep("date_format", index);
@@ -209,7 +265,8 @@ impl Settings {
                 }
             }
             Pref::Animate(index) => {
-                let animate = ANIMATES[index.min(2)];
+                self.open = None;
+                let animate = ANIMATES[index.min(ANIMATES.len() - 1)];
                 prefs.animate = animate;
                 cx.keep("animate", animate);
                 // Chosen again: reduced motion no longer stills them.
@@ -218,11 +275,42 @@ impl Settings {
                     cx.keep("animate_stilled", false);
                 }
             }
+            Pref::AnimateKind(kind, on) => {
+                let key = kind.set(prefs, on);
+                cx.keep(key, on);
+            }
             Pref::ScrollSpeed(index) => {
                 if let Some(&speed) = crate::layout::SCROLL_SPEEDS.get(index) {
                     prefs.scroll_speed = Some(speed);
                     cx.keep("scroll_speed", speed);
                 }
+            }
+            // A display chosen takes its own spacing again, as Discord's
+            // client sets the spacing back to unset with it.
+            Pref::CompactDisplay(on) => {
+                let spaced = prefs.message_group_spacing.take().is_some();
+                if prefs.message_display_compact != on || spaced {
+                    prefs.message_display_compact = on;
+                    cx.keep("message_display_compact", on);
+                    if spaced {
+                        cx.keep("message_group_spacing", serde_json::Value::Null);
+                    }
+                    cx.request(Request::Changed(Shown::Rows));
+                }
+            }
+            Pref::GroupSpacing(px) => {
+                if px.is_none_or(|px| crate::layout::GROUP_SPACINGS.contains(&px))
+                    && prefs.group_spacing() != px
+                {
+                    prefs.message_group_spacing = px;
+                    cx.keep("message_group_spacing", px);
+                    cx.request(Request::Changed(Shown::Rows));
+                }
+            }
+            Pref::CompactAvatars(on) => {
+                prefs.display_compact_avatars = on;
+                cx.keep("display_compact_avatars", on);
+                cx.request(Request::Changed(Shown::Rows));
             }
             Pref::ReducedMotion(on) => accessibility::choose_reduced_motion(cx, on),
             Pref::SyncReducedMotion(on) => accessibility::sync_reduced_motion(cx, on),
@@ -253,6 +341,11 @@ impl Settings {
                 cx.keep("boost_gems", on);
                 cx.request(Request::Changed(Shown::Roster));
             }
+            Pref::BoostGoal(on) => {
+                prefs.boost_goal = Some(on);
+                cx.keep("boost_goal", on);
+                cx.request(Request::Changed(Shown::Sidebar));
+            }
             Pref::ShareTyping(on) => {
                 prefs.share_typing = Some(on);
                 cx.client.share_typing = on;
@@ -281,6 +374,7 @@ impl Settings {
                 cx.keep("flash_taskbar", on);
             }
             Pref::SoundSet(index) => {
+                self.open = None;
                 let set = SoundSet::ALL[index.min(SoundSet::ALL.len() - 1)];
                 cx.layout.voice.sound_set = set;
                 cx.keep("sound_set", set);
@@ -383,7 +477,7 @@ impl Settings {
                 cx.dispatch(Action::HideBlocked(on));
             }
             Pref::CheckUpdates(on) => {
-                prefs.check_for_updates = on;
+                prefs.check_for_updates = Some(on);
                 cx.keep("check_for_updates", on);
                 if on {
                     cx.request(Request::LookForUpdates(true));
@@ -391,7 +485,11 @@ impl Settings {
             }
             Pref::Nightlies(on) => {
                 prefs.update_nightlies = on;
+                let check = prefs.check_upstream();
                 cx.keep("update_nightlies", on);
+                if check {
+                    cx.request(Request::LookForUpdates(false));
+                }
             }
             Pref::OpenOnStartup(on) => {
                 set_autostart(match on {
@@ -430,6 +528,7 @@ impl Settings {
                 cx.request(Request::TitleBar(on));
             }
             Pref::SubmenusBeside(on) => {
+                self.open = None;
                 cx.layout.submenus_beside = Some(on);
                 cx.keep("submenus_beside", on);
             }
@@ -533,7 +632,7 @@ impl<'a> Page<'a> {
         let theme = self.cx.look.theme;
         let prefs = &self.cx.layout.prefs;
         let size = message_size(prefs);
-        let twelve = prefs.twelve_hour_clock;
+        let twelve = prefs.twelve_hour();
         let clock = format!(
             "{}{}{}",
             if twelve { "9:41" } else { "21:41" },
@@ -541,6 +640,43 @@ impl<'a> Page<'a> {
             if twelve { " PM" } else { "" }
         );
         let edge = theme.line;
+        let framed = move |inside: Element<'a, Message>| -> Element<'a, Message> {
+            container(inside)
+                .padding(16)
+                .width(Length::Fill)
+                .style(move |_| iced::widget::container::Style {
+                    border: crate::style::edge(edge, 8.0),
+                    ..Default::default()
+                })
+                .into()
+        };
+        // In Compact, as its messages: the time, the avatar if shown, the
+        // name, then the words on its line, the rest under the text column.
+        if prefs.message_display_compact {
+            let mut lines = lines.into_iter();
+            let mut first = row![
+                text(clock)
+                    .size(size * 0.6875)
+                    .color(theme.muted)
+                    .wrapping(iced::widget::text::Wrapping::None)
+            ]
+            .spacing(4)
+            .align_y(Alignment::Center);
+            if prefs.display_compact_avatars {
+                first =
+                    first.push(
+                        self.cx
+                            .avatar(None, "Sam", size.round(), size.round() / 2.0, 1.0),
+                    );
+            }
+            first = first
+                .push(text("Sam").size(size).font(BOLD).color(theme.text))
+                .push(lines.next());
+            let rest = column(lines)
+                .spacing(3)
+                .padding(Padding::ZERO.left(crate::message::COMPACT_INDENT));
+            return framed(column![first, rest].spacing(3).into());
+        }
         let name = row![
             text("Sam").size(size).font(BOLD).color(theme.text),
             text(clock).size(size - 3.0).color(theme.muted)
@@ -565,16 +701,9 @@ impl<'a> Page<'a> {
         .into()
     }
 
-    /// A switch that flips a preference.
-    fn flip(
-        self,
-        label: &'a str,
-        description: &'a str,
-        on: bool,
-        make: fn(bool) -> Pref,
-    ) -> Element<'a, Message> {
-        switch(label, on, Some(pref(make(!on))))
-            .description(description)
+    /// A setting's row with a switch that flips a preference.
+    fn flip(self, key: Key, on: bool, make: fn(bool) -> Pref) -> Element<'a, Message> {
+        self.switch(key, on, Some(pref(make(!on))))
             .view(self.cx.look)
     }
 }

@@ -92,28 +92,61 @@ pub(crate) fn wakes() -> impl Stream<Item = ()> {
 
 /// The updater's notice, while there is one.
 pub(crate) fn view(app: &App) -> Option<Element<'_, Message>> {
-    let status = STATUS.borrow().clone()?;
+    let status = STATUS.borrow().clone();
+    let upstream = if status.is_none() {
+        Some(app.upstream_notice.as_deref()?)
+    } else {
+        None
+    };
     let theme = &app.theme;
     let mut line = row![].spacing(10).align_y(Alignment::Center);
-    if status.failed() {
-        line = line.push(app.look().glyph(Icon::TriangleAlert, 18, theme.accent));
-    }
-    line = line.push(
-        text(status.text())
-            .size(14)
-            .font(if status.failed() { MEDIUM } else { BOLD })
-            .color(theme.text),
-    );
-    if status.dismissible() {
-        line = line.push(
-            controls::action(
-                theme,
-                "Скрыть",
-                Kind::Ghost,
-                Some(Message::PluginsUpdateDismiss),
+    if let Some(tag) = upstream {
+        line = line
+            .push(
+                text(format!("Вышла новая версия оригинального YapFast {tag}"))
+                    .size(14)
+                    .font(BOLD)
+                    .color(theme.text),
             )
-            .small(),
+            .push(
+                controls::action(
+                    theme,
+                    "Подробнее",
+                    Kind::Plain,
+                    Some(Message::UpstreamNotice(true)),
+                )
+                .small(),
+            )
+            .push(
+                controls::action(
+                    theme,
+                    "Скрыть",
+                    Kind::Ghost,
+                    Some(Message::UpstreamNotice(false)),
+                )
+                .small(),
+            );
+    } else if let Some(status) = status {
+        if status.failed() {
+            line = line.push(app.look().glyph(Icon::TriangleAlert, 18, theme.accent));
+        }
+        line = line.push(
+            text(status.text())
+                .size(14)
+                .font(if status.failed() { MEDIUM } else { BOLD })
+                .color(theme.text),
         );
+        if status.dismissible() {
+            line = line.push(
+                controls::action(
+                    theme,
+                    "Скрыть",
+                    Kind::Ghost,
+                    Some(Message::PluginsUpdateDismiss),
+                )
+                .small(),
+            );
+        }
     }
     let surface = ArtSurface::Toast;
     let decorated =

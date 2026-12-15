@@ -39,7 +39,7 @@ impl<'a> Page<'a> {
         let theme = self.cx.look.theme;
         let prefs = &self.cx.layout.prefs;
         let shown = crate::updates::shown(self.cx.layout).unwrap_or_default();
-        let mut parts: Vec<Element<'a, Message>> = vec![form::heading(theme, "UPDATES")];
+        let mut parts: Vec<Element<'a, Message>> = Vec::new();
         if !shown.manager.is_empty() {
             parts.push(form::note(
                 theme,
@@ -51,8 +51,8 @@ impl<'a> Page<'a> {
         }
         let status = match shown.status {
             UpdateStatus::Checking => "Checking for updates…".to_owned(),
-            UpdateStatus::Current => "You're up to date.".to_owned(),
-            UpdateStatus::Available => format!("Yapfast {} is available.", shown.latest),
+            UpdateStatus::Current => "Your YapFast base is up to date.".to_owned(),
+            UpdateStatus::Available => format!("Original YapFast {} is available.", shown.latest),
             UpdateStatus::Skipped => format!(
                 "You skipped {}. We'll tell you about the next one.",
                 shown.latest
@@ -61,7 +61,7 @@ impl<'a> Page<'a> {
             UpdateStatus::Source => {
                 "You're running a build from source, so there's nothing to update.".to_owned()
             }
-            UpdateStatus::Idle if prefs.check_for_updates => String::new(),
+            UpdateStatus::Idle if prefs.check_upstream() => String::new(),
             UpdateStatus::Idle => "Update checks are turned off.".to_owned(),
         };
         if !status.is_empty() {
@@ -213,7 +213,7 @@ fn notice<'a>(accent: iced::Color, latest: &str) -> Element<'a, Message> {
         iced::Color { a: 0.22, ..accent },
     );
     let face = iced::widget::button(
-        text(format!("Update available · {latest}"))
+        text(format!("YapFast base update · {latest}"))
             .size(13)
             .font(crate::fonts::BOLD)
             .color(accent)
@@ -249,7 +249,7 @@ mod tests {
             if let Candidate::Text {
                 content, bounds, ..
             } = candidate
-                && content.starts_with("Update available")
+                && content.starts_with("YapFast base update")
             {
                 words = Some(bounds);
             }

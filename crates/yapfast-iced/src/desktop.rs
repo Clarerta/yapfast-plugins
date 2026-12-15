@@ -157,7 +157,7 @@ pub struct Offered {
 pub trait Updates {
     /// Asks GitHub for the releases, unless a look is under way; tells
     /// [`Heard::Updates`] when it's done.
-    fn look(&self);
+    fn look(&self, nightlies: bool);
     fn shown(&self, choices: &UpdateChoices) -> UpdatesShown;
     /// An update is downloading or ready, which About shows the progress
     /// of: what [`Updates::shown`] says as `installing`, without working
@@ -210,8 +210,6 @@ pub trait Desktop: Send + Sync {
     }
     /// Brings a shown window forward with a later start's token.
     fn activate(&self, _window: &dyn iced::window::Window, _token: &str) {}
-    /// Follows files dragged over a new Wayland window.
-    fn decorate(&self, _window: &dyn iced::window::Window, _tell: Tell) {}
     /// Asks the desktop to blur what's behind the see-through `window`, with
     /// Windows' material `backdrop`, or with none to stop; `fresh` is a
     /// window just made. Whether the desktop blurs it, as far as it says;
@@ -242,6 +240,10 @@ pub trait Desktop: Send + Sync {
     fn screen_side(&self, _window: &dyn iced::window::Window) -> Option<(bool, bool)> {
         None
     }
+
+    /// Updates the app's notification count on a Linux panel or dock.
+    #[cfg(target_os = "linux")]
+    fn launcher_unread(&self, _unread: i64) {}
     /// Asks where the pointer is over `window`, whose physical pixels are
     /// `scale` of its logical ones; none where the platform says itself
     /// (Wayland) or won't.
@@ -327,6 +329,14 @@ pub trait Desktop: Send + Sync {
     /// `prefers-reduced-motion`; none where it doesn't say. It may wait on
     /// D-Bus, so the window asks off its thread.
     fn reduced_motion(&self) -> Option<bool> {
+        None
+    }
+    /// How long since anyone last pressed a key, moved the pointer or clicked
+    /// anywhere on the computer, as Discord's client reads
+    /// `powerMonitor.getSystemIdleTime`; none where this build can't tell,
+    /// which leaves it to the window's own input. It may wait on D-Bus, so
+    /// the window asks off its thread.
+    fn system_idle(&self) -> Option<std::time::Duration> {
         None
     }
     /// Whether the desktop asks for light or dark, as it is and then each

@@ -873,13 +873,13 @@ fn nobody_using_yapfast_holds_pictures_still_until_they_are_back() {
     assert!(crate::pictures::plays(&app));
     // Used a moment ago: the check waits on.
     LAST_USE.store(super::now_ms(), Ordering::Relaxed);
-    let _ = app.update(Message::Away(Away::Check));
+    let _ = app.update(Message::Away(Away::Read(app.away.watch, None)));
     assert!(!app.away.inactive);
     // Quiet for longer than QUIET: Discord hears, and pictures hold still
     // whatever Animate says.
     let quiet = super::now_ms() - QUIET.as_millis() as u64 - 1000;
     LAST_USE.store(quiet, Ordering::Relaxed);
-    let _ = app.update(Message::Away(Away::Check));
+    let _ = app.update(Message::Away(Away::Read(app.away.watch, None)));
     assert!(app.away.inactive);
     assert!(!crate::pictures::plays(&app));
     let _ = app.update(Message::Away(Away::Used));
@@ -1098,6 +1098,12 @@ fn the_windows_place_is_kept_where_the_desktop_says_it() {
     next.place_as_kept();
     assert_eq!(next.shell.position, Some([-1400, 60]));
     assert!(!next.window_settings().visible);
+    // Reading the place before the first Resized event keeps the saved size.
+    let next_id = window::Id::unique();
+    next.shell.window = Some(next_id);
+    at(&mut next, next_id, Some([-1400, 60]));
+    let kept_next = next.layout.placement.expect("kept");
+    assert_eq!((kept_next.width, kept_next.height), (1300, 900));
 }
 
 #[test]
@@ -1294,4 +1300,21 @@ fn under_the_desktops_title_bar_discords_bar_stays_without_moving_the_window() {
     app.shell.bar_under_frame = false;
     window_bar::fit_window(&mut app);
     assert_eq!(app.window.height, frame.height);
+}
+
+#[test]
+fn original_release_notice_can_open_about_or_be_dismissed() {
+    let (mut app, _folder) = preview();
+    app.upstream_notice = Some("v9.9.9".to_owned());
+    assert!(shows(
+        &app,
+        "Вышла новая версия оригинального YapFast v9.9.9"
+    ));
+    let _ = app.update(Message::UpstreamNotice(false));
+    assert!(app.upstream_notice.is_none());
+    assert!(!app.win.settings.is_open());
+    app.upstream_notice = Some("v9.9.9".to_owned());
+    let _ = app.update(Message::UpstreamNotice(true));
+    assert!(app.upstream_notice.is_none());
+    assert!(app.win.settings.is_open());
 }

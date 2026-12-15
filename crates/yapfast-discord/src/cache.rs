@@ -65,7 +65,9 @@ use crate::{
     member_list::MemberList,
     message::{Message, Names, SavedNames},
     profile::Profile,
+    ready::ClientState,
     service::{Snapshot, Status},
+    unread::SavedUnreads,
 };
 
 /// Changes within this long go to disk together.
@@ -117,6 +119,9 @@ static LOGIN: Mutex<Option<String>> = Mutex::new(None);
 static KEY: Mutex<Option<Key>> = Mutex::new(None);
 /// The member lists to save with the account, as the service last kept them.
 static LISTS: Mutex<Vec<MemberList>> = Mutex::new(Vec::new());
+/// The READY `client_state` versions and unread state to save with the account.
+/// Shared, so a save doesn't copy the unread maps.
+static READY_STATE: Mutex<Option<Arc<(ClientState, SavedUnreads)>>> = Mutex::new(None);
 
 #[derive(Deserialize)]
 struct Saved {
@@ -125,6 +130,10 @@ struct Saved {
     names: SavedNames,
     #[serde(default)]
     lists: Vec<MemberList>,
+    #[serde(default)]
+    client_state: ClientState,
+    #[serde(default)]
+    unreads: SavedUnreads,
 }
 
 /// An earlier version of a message's text, and when the edit replaced it, in
@@ -158,6 +167,8 @@ struct Saving<'a> {
     snapshot: &'a Snapshot,
     names: LockedNames<'a>,
     lists: &'a [MemberList],
+    client_state: &'a ClientState,
+    unreads: &'a SavedUnreads,
 }
 
 /// The names, read only while they're written, so learning names waits
@@ -180,6 +191,8 @@ pub(crate) struct Loaded {
     pub snapshot: Snapshot,
     pub names: Names,
     pub lists: Vec<MemberList>,
+    pub client_state: ClientState,
+    pub unreads: SavedUnreads,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -263,6 +276,12 @@ fn unsealed<'a>(
 
 fn file() -> Option<PathBuf> {
     lock(&FILE).clone()
+}
+
+/// Where `crate::token` keeps the logins without a keyring, beside the
+/// account cache.
+pub(crate) fn logins_file() -> Option<PathBuf> {
+    Some(file()?.with_file_name("discord-logins.json"))
 }
 
 /// Public, account-independent game catalogue, stored beside the account cache.
@@ -692,10 +711,16 @@ pub(crate) fn load(token: &str, key: Option<Key>) -> Loaded {
     for conversation in &mut snapshot.conversations {
         Arc::make_mut(conversation).call = false;
     }
+    *lock(&READY_STATE) = Some(Arc::new((
+        saved.client_state.clone(),
+        saved.unreads.clone(),
+    )));
     Loaded {
         snapshot,
         names: Names::restore(saved.names),
         lists: saved.lists,
+        client_state: saved.client_state,
+        unreads: saved.unreads,
     }
 }
 
@@ -799,6 +824,11 @@ pub(crate) fn keep_lists(lists: Vec<MemberList>) {
     *lock(&LISTS) = lists;
 }
 
+/// The READY `client_state` versions and unread state to save with the account.
+pub(crate) fn keep_ready_state(client_state: ClientState, unreads: SavedUnreads) {
+    *lock(&READY_STATE) = Some(Arc::new((client_state, unreads)));
+}
+
 /// Saves the account while connected, a while after it changes, until the
 /// service ends.
 pub(crate) fn keep(
@@ -833,8 +863,12 @@ async fn keep_for(
             continue;
         };
         let (names, lists) = (names.clone(), lock(&LISTS).clone());
-        let written =
-            tokio::task::spawn_blocking(move || save(&file, &snapshot, &names, &lists)).await;
+        let ready_state = lock(&READY_STATE).clone().unwrap_or_default();
+        let written = tokio::task::spawn_blocking(move || {
+            let (client_state, unreads) = &*ready_state;
+            save(&file, &snapshot, &names, &lists, client_state, unreads)
+        })
+        .await;
         if let Ok(Err(error)) = written {
             tracing::warn!(%error, "could not save the Discord account");
         }
@@ -1216,6 +1250,7 @@ pub fn forget() {
         }
     }
     lock(&LISTS).clear();
+    *lock(&READY_STATE) = None;
     *lock(&KEY) = None;
 }
 
@@ -1227,11 +1262,15 @@ fn save(
     snapshot: &Snapshot,
     names: &RwLock<Names>,
     lists: &[MemberList],
+    client_state: &ClientState,
+    unreads: &SavedUnreads,
 ) -> anyhow::Result<()> {
     let saving = Saving {
         snapshot,
         names: LockedNames(names),
         lists,
+        client_state,
+        unreads,
     };
     write_sealed(file, &saving)
 }
@@ -1349,7 +1388,15 @@ mod tests {
             "10",
             &json!({"user": {"id": "2", "global_name": "Bob"}, "nick": "Bobby", "roles": ["30"]}),
         );
-        save(&file().unwrap(), &snapshot, &RwLock::new(names), &[]).unwrap();
+        save(
+            &file().unwrap(),
+            &snapshot,
+            &RwLock::new(names),
+            &[],
+            &ClientState::default(),
+            &SavedUnreads::default(),
+        )
+        .unwrap();
         let shown = load("token", Some(KEY));
         assert_eq!(shown.snapshot.status, Status::Connecting);
         assert_eq!(shown.snapshot.account.unwrap().name, "Alice");

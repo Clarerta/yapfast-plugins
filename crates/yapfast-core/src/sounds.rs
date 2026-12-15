@@ -79,6 +79,10 @@ pub enum Sound {
     StreamStart,
     /// Someone else stopped streaming, staying in the call.
     StreamStop,
+    /// Push-to-talk started transmitting.
+    PttActivate,
+    /// Push-to-talk stopped transmitting.
+    PttDeactivate,
 }
 
 /// One replacement supplied by the active theme. Several files take turns,
@@ -112,7 +116,7 @@ fn themed(sound: Sound) -> Option<(Arc<[i16]>, f32)> {
 }
 
 impl Sound {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 14] = [
         Self::Join,
         Self::Leave,
         Self::Mute,
@@ -125,6 +129,8 @@ impl Sound {
         Self::ViewerLeave,
         Self::StreamStart,
         Self::StreamStop,
+        Self::PttActivate,
+        Self::PttDeactivate,
     ];
 
     fn index(self) -> usize {
@@ -143,8 +149,12 @@ fn encoded(set: SoundSet, sound: Sound) -> &'static [u8] {
             // Someone joining or leaving the call.
             Sound::Join => &include_bytes!("../../../assets/sounds/discord/user_join.mp3")[..],
             Sound::Leave => &include_bytes!("../../../assets/sounds/discord/user_leave.mp3")[..],
-            Sound::Mute => &include_bytes!("../../../assets/sounds/discord/mute.mp3")[..],
-            Sound::Unmute => &include_bytes!("../../../assets/sounds/discord/unmute.mp3")[..],
+            Sound::Mute | Sound::PttDeactivate => {
+                &include_bytes!("../../../assets/sounds/discord/mute.mp3")[..]
+            }
+            Sound::Unmute | Sound::PttActivate => {
+                &include_bytes!("../../../assets/sounds/discord/unmute.mp3")[..]
+            }
             Sound::Deafen => &include_bytes!("../../../assets/sounds/discord/deafen.mp3")[..],
             Sound::Undeafen => &include_bytes!("../../../assets/sounds/discord/undeafen.mp3")[..],
             // Discord's notification sound and its mention ping.
@@ -172,8 +182,12 @@ fn encoded(set: SoundSet, sound: Sound) -> &'static [u8] {
             Sound::Leave => {
                 &include_bytes!("../../../assets/sounds/winter/winter_user_leave.mp3")[..]
             }
-            Sound::Mute => &include_bytes!("../../../assets/sounds/winter/winter_mute.mp3")[..],
-            Sound::Unmute => &include_bytes!("../../../assets/sounds/winter/winter_unmute.mp3")[..],
+            Sound::Mute | Sound::PttDeactivate => {
+                &include_bytes!("../../../assets/sounds/winter/winter_mute.mp3")[..]
+            }
+            Sound::Unmute | Sound::PttActivate => {
+                &include_bytes!("../../../assets/sounds/winter/winter_unmute.mp3")[..]
+            }
             Sound::Deafen => &include_bytes!("../../../assets/sounds/winter/winter_deafen.mp3")[..],
             Sound::Undeafen => {
                 &include_bytes!("../../../assets/sounds/winter/winter_undeafen.mp3")[..]
@@ -191,9 +205,9 @@ fn encoded(set: SoundSet, sound: Sound) -> &'static [u8] {
 
 /// Decoded samples of each built-in sound: the two packs, each in
 /// `Sound::ALL`'s order.
-static DECODED: [[OnceLock<Arc<[i16]>>; 12]; 2] = [
-    [const { OnceLock::new() }; 12],
-    [const { OnceLock::new() }; 12],
+static DECODED: [[OnceLock<Arc<[i16]>>; Sound::ALL.len()]; 2] = [
+    [const { OnceLock::new() }; Sound::ALL.len()],
+    [const { OnceLock::new() }; Sound::ALL.len()],
 ];
 
 /// The loudest built-in sounds play before any volume: 12 dB under full

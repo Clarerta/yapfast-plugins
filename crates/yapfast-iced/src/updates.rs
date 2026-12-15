@@ -1,11 +1,5 @@
-//! Updates: the desktop's `Updates` looks at the releases and installs one
-//! (`desktop.rs`); this asks for a look when the check is turned on, on
-//! Check now, once at start with the check on and every six hours after,
-//! shows what it found, and tells of a newer release once in a
-//! notification that opens About. Nothing installs unless Update and
-//! restart is pressed; once the update is ready, the window ends so `main`
-//! can finish it. It runs with Settings closed; About only shows it
-//! (`settings/updates.rs`).
+//! Monitor original YapFast releases for the plugins build. About shows
+//! notes and links. The fork's installer runs separately on Windows.
 
 use std::time::Duration;
 
@@ -20,11 +14,11 @@ use crate::{
 
 /// How long between looks while Yapfast runs. GitHub allows an address 60
 /// requests an hour without an account.
-pub const EVERY: Duration = Duration::from_secs(6 * 60 * 60);
+pub const EVERY: Duration = Duration::from_secs(12 * 60 * 60);
 
 #[derive(Clone, Debug)]
 pub enum Event {
-    /// Six hours went by.
+    /// Twelve hours went by.
     Due,
     CheckNow,
     Install,
@@ -60,7 +54,7 @@ pub fn look_for_updates(app: &mut App, announce: bool) {
         return;
     };
     app.announce_updates |= announce;
-    updates.look();
+    updates.look(app.layout.prefs.update_nightlies);
 }
 
 /// The look or the update went further: a release to tell of, or an
@@ -92,6 +86,7 @@ fn announce_update(app: &mut App, offered: Option<desktop::Offered>) {
     if prefs.announced_update.as_deref() == Some(offered.tag.as_str()) {
         return;
     }
+    app.upstream_notice = Some(offered.tag.clone());
     prefs.announced_update = Some(offered.tag.clone());
     crate::layout::store(app.client.root(), "announced_update", &offered.tag);
     if !app.layout.prefs.notifications.unwrap_or(true) {
@@ -101,7 +96,7 @@ fn announce_update(app: &mut App, offered: Option<desktop::Offered>) {
         notifier.show(
             yapfast_core::chat::Alert {
                 room: ABOUT.into(),
-                title: format!("Yapfast {} is available", offered.tag),
+                title: format!("Original YapFast {} is available", offered.tag),
                 body: "Click to see what's new.".into(),
                 picture: None,
                 call: false,
@@ -119,7 +114,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
     let choices = update_choices(app);
     match event {
         Event::Due => {
-            if app.layout.prefs.check_for_updates {
+            if app.layout.prefs.check_upstream() {
                 look_for_updates(app, true);
             }
         }
@@ -129,6 +124,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         Event::Skip => {
             if let Some(offered) = updates.offered(&choices).filter(|offered| !offered.skipped) {
                 crate::layout::store(app.client.root(), "skipped_update", &offered.tag);
+                app.upstream_notice = None;
                 app.layout.prefs.skipped_update = Some(offered.tag);
             }
         }
@@ -151,5 +147,6 @@ pub fn updates_installing(app: &App) -> bool {
 
 /// Settings on About, as the release's notification opens it.
 pub fn open_about(app: &mut App) -> Task<Message> {
+    app.upstream_notice = None;
     app.open_settings(Section::About)
 }

@@ -38,6 +38,9 @@ pub struct Shell {
     pasted: Arc<Mutex<Option<tempfile::TempDir>>>,
     /// What a plugins update starts the new version with.
     restart: Vec<String>,
+
+    #[cfg(target_os = "linux")]
+    taskbar: Mutex<Option<crate::taskbar::Badge>>,
 }
 
 /// What the last look at the releases found, and an update under way. The
@@ -51,17 +54,10 @@ struct Updating {
     /// and a finished one is replaced by the next.
     look: Option<yapfast_core::runtime::BackgroundTask<()>>,
     install: Option<yapfast_core::runtime::BackgroundTask<()>>,
-    installing: Option<Installing>,
+    installing: Option<Arc<Progress>>,
     install_error: String,
     /// An update that is ready for `main` to finish once the window closes.
     prepared: Option<Prepared>,
-}
-
-/// An update being downloaded.
-struct Installing {
-    progress: Arc<Progress>,
-    /// The half-downloaded file, removed when the update is cancelled.
-    part: PathBuf,
 }
 
 impl Shell {
@@ -79,6 +75,9 @@ impl Shell {
             updates: Arc::default(),
             pasted: Arc::default(),
             restart,
+
+            #[cfg(target_os = "linux")]
+            taskbar: Mutex::default(),
         })
     }
 
@@ -86,6 +85,10 @@ impl Shell {
     /// process ends, so release what the next start needs here.
     pub fn closed(&self) {
         drop(self.pasted.lock().map(|mut folder| folder.take()));
+        #[cfg(target_os = "linux")]
+        if let Ok(mut taskbar) = self.taskbar.lock() {
+            drop(taskbar.take());
+        }
         // On Windows the replacement starts before this process exits.
         #[cfg(windows)]
         drop(std::mem::take(
@@ -169,6 +172,8 @@ impl yapfast_iced::Desktop for Shell {
     }
 
     fn start(&self, tell: Tell) {
+        #[cfg(target_os = "linux")]
+        watch_wayland_drops(tell.clone());
         let _ = self.tell.set(tell.clone());
         self.instance
             .lock()
@@ -238,11 +243,6 @@ impl yapfast_iced::Desktop for Shell {
         crate::blur::ask(window, backdrop, fresh)
     }
 
-    #[cfg(target_os = "linux")]
-    fn decorate(&self, window: &dyn yapfast_iced::Window, tell: Tell) {
-        watch_wayland_drops(window, tell);
-    }
-
     #[cfg(windows)]
     fn taskbar_unread(&self, window: &dyn yapfast_iced::Window, unread: u8) {
         if let Some(hwnd) = win32(window) {
@@ -307,6 +307,17 @@ impl yapfast_iced::Desktop for Shell {
         {
             let _ = window;
             None
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn launcher_unread(&self, unread: i64) {
+        if !self.preview
+            && let Ok(mut taskbar) = self.taskbar.lock()
+        {
+            taskbar
+                .get_or_insert_with(crate::taskbar::Badge::start)
+                .show(unread);
         }
     }
 
@@ -441,6 +452,10 @@ impl yapfast_iced::Desktop for Shell {
         crate::motion::reduced()
     }
 
+    fn system_idle(&self) -> Option<std::time::Duration> {
+        crate::idle::time()
+    }
+
     #[cfg(target_os = "linux")]
     fn color_schemes(&self) -> Option<yapfast_iced::ColorSchemes> {
         Some(crate::color_scheme::changes())
@@ -496,36 +511,44 @@ fn win32(window: &dyn yapfast_iced::Window) -> Option<windows_sys::Win32::Founda
     }
 }
 
-/// Files dragged over a Wayland window, which winit doesn't follow there,
-/// through a data device of the shared `drop` module's own.
+/// Files dragged over a Wayland window, through Iced's clipboard device.
 #[cfg(target_os = "linux")]
-fn watch_wayland_drops(window: &dyn yapfast_iced::Window, tell: Tell) {
-    use raw_window_handle::RawDisplayHandle;
-    static WATCHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    let Ok(display) = window.display_handle() else {
-        return;
-    };
-    let RawDisplayHandle::Wayland(display) = display.as_raw() else {
-        return;
-    };
-    // One device for the seat serves every window made again.
-    if WATCHING.swap(true, std::sync::atomic::Ordering::Relaxed) {
-        return;
-    }
-    // SAFETY: winit's display stays connected while its event loop runs,
-    // which is as long as Yapfast does.
-    unsafe {
-        crate::drop::wayland::watch(display.display, move |drag| {
-            use yapfast_iced::Drag;
-            let drag = match drag {
-                crate::drop::Drag::Entered => Drag::Entered,
-                crate::drop::Drag::Left => Drag::Left,
-                crate::drop::Drag::Dropped(files) => Drag::Dropped(files),
-                crate::drop::Drag::Moved { x, y } => Drag::Moved(x, y),
-            };
-            tell(Heard::Drag(drag));
-        });
-    }
+fn watch_wayland_drops(tell: Tell) {
+    use smithay_clipboard::FileDrop;
+    use yapfast_iced::Drag;
+
+    smithay_clipboard::on_file_drop(move |event| {
+        let drag = match event {
+            FileDrop::Entered { x, y } => {
+                tell(Heard::Drag(Drag::Moved(x, y)));
+                Drag::Entered
+            }
+            FileDrop::Moved { x, y } => Drag::Moved(x, y),
+            FileDrop::Left => Drag::Left,
+            FileDrop::Dropped(uris) => {
+                let report = tell.clone();
+                // Checking a file on a mounted filesystem can block.
+                let checked = std::thread::Builder::new()
+                    .name("yapfast-drop".into())
+                    .stack_size(128 * 1024)
+                    .spawn(move || {
+                        let files = paste::files(&uris);
+                        let drag = if files.is_empty() {
+                            Drag::Left
+                        } else {
+                            Drag::Dropped(files)
+                        };
+                        report(Heard::Drag(drag));
+                    });
+                if let Err(error) = checked {
+                    tracing::warn!(%error, "could not check dropped files");
+                    return tell(Heard::Drag(Drag::Left));
+                }
+                return;
+            }
+        };
+        tell(Heard::Drag(drag));
+    });
 }
 
 /// Gives back memory freed with the window: glibc's free heap on Linux; the
@@ -559,11 +582,15 @@ pub fn release_memory() {
 /// What the releases mean for this build under the layout's choices.
 fn outcome(choices: &UpdateChoices, found: &[Release]) -> Option<Outcome> {
     let build = crate::build_info::current();
-    let current = Version::parse(build.version())?;
+    let (version, channel) = match build.version().split_once("-plugins.") {
+        Some((base, _)) => (base, crate::build_info::Channel::Stable),
+        None => (build.version(), build.channel()),
+    };
+    let current = Version::parse(version)?;
     Some(update::decide(
         found,
         &current,
-        build.channel(),
+        channel,
         choices.nightlies,
         choices.skipped.as_deref(),
     ))
@@ -573,6 +600,12 @@ fn outcome(choices: &UpdateChoices, found: &[Release]) -> Option<Outcome> {
 /// what it will do, or why this copy can't update itself. A package manager's
 /// copy says so elsewhere on the page.
 fn install_offer(release: &Release) -> (bool, String) {
+    if crate::build_info::current().version().contains("-plugins.") {
+        return (
+            false,
+            "Original YapFast release. Your plugins build updates separately.".into(),
+        );
+    }
     match install::target(release) {
         Ok(target) => {
             let megabytes = target.asset().size.div_ceil(1_000_000);
@@ -587,7 +620,7 @@ fn install_offer(release: &Release) -> (bool, String) {
 }
 
 impl yapfast_iced::Updates for Shell {
-    fn look(&self) {
+    fn look(&self, nightlies: bool) {
         let mut updating = self.lock_updates();
         if updating.checking {
             return;
@@ -595,7 +628,7 @@ impl yapfast_iced::Updates for Shell {
         updating.checking = true;
         let (shared, tell) = (self.updates.clone(), self.tell.get().cloned());
         updating.look = Some(self.runtime.spawn(async move {
-            let found = update::check().await;
+            let found = update::check(nightlies).await;
             if let Err(error) = &found {
                 tracing::warn!(%error, "could not look for a newer release");
             }
@@ -652,7 +685,7 @@ impl yapfast_iced::Updates for Shell {
             },
         };
         if let Some(installing) = &updating.installing {
-            let (stage, fraction) = installing.progress.read();
+            let (stage, fraction) = installing.read();
             (shown.install_text, shown.install_progress) = match (stage, fraction) {
                 (Stage::Starting, _) => ("Preparing…".to_owned(), -1.0),
                 (Stage::Downloading, Some(done)) => {
@@ -661,6 +694,7 @@ impl yapfast_iced::Updates for Shell {
                 (Stage::Downloading, None) => ("Downloading".to_owned(), -1.0),
                 (Stage::Testing, _) => ("Checking the update…".to_owned(), -1.0),
                 (Stage::Installing, _) => ("Restarting…".to_owned(), 1.0),
+                (Stage::Cancelled, _) => (String::new(), -1.0),
             };
             shown.can_cancel = matches!(stage, Stage::Starting | Stage::Downloading);
         } else if updating.prepared.is_some() {
@@ -687,6 +721,9 @@ impl yapfast_iced::Updates for Shell {
     }
 
     fn install(&self, choices: &UpdateChoices) {
+        if crate::build_info::current().version().contains("-plugins.") {
+            return;
+        }
         let mut updating = self.lock_updates();
         if updating.installing.is_some() || updating.prepared.is_some() {
             return;
@@ -715,13 +752,20 @@ impl yapfast_iced::Updates for Shell {
             self.updates.clone(),
             self.tell.get().cloned(),
         );
-        let part = target.part();
         let reading = progress.clone();
         updating.install = Some(self.runtime.spawn(async move {
-            let result = install::prepare(&runtime, &client, &release, &target, reading).await;
+            let result =
+                install::prepare(&runtime, &client, &release, &target, reading.clone()).await;
             let mut updating = shared
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if !updating
+                .installing
+                .as_ref()
+                .is_some_and(|active| Arc::ptr_eq(active, &reading))
+            {
+                return;
+            }
             updating.installing = None;
             match result {
                 Ok(prepared) => {
@@ -738,7 +782,7 @@ impl yapfast_iced::Updates for Shell {
                 tell(Heard::Updates);
             }
         }));
-        updating.installing = Some(Installing { progress, part });
+        updating.installing = Some(progress);
         drop(updating);
         self.tell(Heard::Updates);
     }
@@ -748,22 +792,13 @@ impl yapfast_iced::Updates for Shell {
         let Some(installing) = &updating.installing else {
             return;
         };
-        let (stage, _) = installing.progress.read();
         // Past the download, the new version is being tried, and goes on.
-        if !matches!(stage, Stage::Starting | Stage::Downloading) {
+        if !installing.cancel() {
             return;
         }
-        let part = installing.part.clone();
         updating.installing = None;
         updating.install = None;
         drop(updating);
-        // The download's file closes as its task stops, a moment from now.
-        let _ = std::thread::Builder::new()
-            .name("yapfast-update-cancel".into())
-            .spawn(move || {
-                std::thread::sleep(std::time::Duration::from_millis(500));
-                let _ = std::fs::remove_file(&part);
-            });
         self.tell(Heard::Updates);
     }
 
@@ -774,10 +809,7 @@ impl yapfast_iced::Updates for Shell {
 
 impl yapfast_iced::PointerAt for crate::drop::Pointer {
     fn at(&self) -> Option<(f64, f64)> {
-        match crate::drop::Pointer::at(self)? {
-            crate::drop::Drag::Moved { x, y } => Some((x, y)),
-            _ => None,
-        }
+        crate::drop::Pointer::at(self)
     }
 }
 
@@ -808,5 +840,37 @@ fn pasted_files(pasted: &Mutex<Option<tempfile::TempDir>>) -> Option<Vec<PathBuf
             Some(vec![path])
         }
         paste::Clipboard::Other => None,
+    }
+}
+
+#[cfg(test)]
+mod upstream_tests {
+    use super::*;
+
+    #[test]
+    fn original_release_compares_against_base_and_cannot_replace_plugins() {
+        let version = crate::build_info::current();
+        let Some((base, _)) = version.version().split_once("-plugins.") else {
+            return;
+        };
+        let choices = UpdateChoices::default();
+        let listed = |tag: &str| {
+            update::parse_releases(format!(r#"[{{"tag_name":"v{tag}"}}]"#).as_bytes()).unwrap()
+        };
+        assert_eq!(outcome(&choices, &listed(base)), Some(Outcome::UpToDate));
+        let next = listed("999.0.0");
+        assert!(matches!(
+            outcome(&choices, &next),
+            Some(Outcome::Available(_))
+        ));
+        assert!(!install_offer(&next[0]).0);
+        let skipped = UpdateChoices {
+            skipped: Some(next[0].tag.clone()),
+            ..choices
+        };
+        assert!(matches!(
+            outcome(&skipped, &next),
+            Some(Outcome::Skipped(_))
+        ));
     }
 }
