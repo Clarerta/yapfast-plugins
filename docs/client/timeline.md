@@ -266,10 +266,11 @@ slash command, where one may write, is written in the composer
 - A masked link (words that aren't where they go) asks first: Go back,
   or Visit site. The text, and its embeds', is laid out once per message (`markdown.rs`):
 the core's blocks (headings, subtext, quotes, fenced code) apart, and in
-each the inline styles as runs, with mentions of people, roles and
-everyone on pills of their colour (a channel's and a notice's coloured text
-in its colour alone),
-links, and spoilers covered until clicked. A web address opens the browser; a
+each the inline styles as runs. People and roles have pills in their colour.
+`@everyone` and `@here` have a yellow background with light or dark lettering
+to suit the chat. Channels and notices have coloured text alone.
+Spoilers stay covered until clicked. Revealing a fenced `ansi` block restores
+its colours and styles without opening neighbouring spoilers. A web address opens the browser; a
 mention or a notice's name opens the person's card, and a role's mention
 the role's card beside it (`info_cards.rs`):
 the role in its colour, then who Yapfast has seen with it, each opening

@@ -267,19 +267,7 @@ pub fn parse(
     for (index, block) in split.iter().enumerate() {
         let typed = block.text(markdown);
         let runs = if block.kind == Kind::Code {
-            if block
-                .language
-                .as_deref()
-                .is_some_and(|language| language.eq_ignore_ascii_case("ansi"))
-            {
-                ansi_runs(&typed)
-            } else {
-                vec![Run {
-                    text: typed.into_owned(),
-                    code: true,
-                    ..Run::default()
-                }]
-            }
+            code_runs(block, typed)
         } else {
             // The mentions in this block, at their places in its text.
             let here: Vec<Mentioned> = mentions
@@ -299,6 +287,37 @@ pub fn parse(
             let linked = mention::linked(&typed, &here, link_color);
             let marked = spoiler::mark(&linked, item, spoilers, &revealed);
             spoilers += spoiler::count(&linked);
+            // The first pass keeps a spoiler whole. Only revealed fences
+            // can now become code, with spoiler indices already assigned.
+            if marked.contains("```")
+                && linked.contains("||")
+                && let Some(inner) = blocks::split(&marked)
+                && inner.iter().any(is_ansi)
+            {
+                let (margin, padding) = spacing(&split, index);
+                for (i, sub) in inner.iter().enumerate() {
+                    let text = sub.text(&marked);
+                    let code = sub.kind == Kind::Code;
+                    parts.push(Part {
+                        shape: if code { Shape::Code } else { Shape::Text },
+                        quoted: block.quoted,
+                        quote_start: block.quoted
+                            && i == 0
+                            && !(index > 0 && split[index - 1].quoted),
+                        quote_end: block.quoted
+                            && i + 1 == inner.len()
+                            && !split.get(index + 1).is_some_and(|next| next.quoted),
+                        margin: if i == 0 { margin } else { spacing(&inner, i).0 },
+                        padding: if i == 0 { padding } else { 0.0 },
+                        runs: if code {
+                            code_runs(sub, text)
+                        } else {
+                            inline(&links::mark_masked(&links::linkify(&text)))
+                        },
+                    });
+                }
+                continue;
+            }
             inline(&links::mark_masked(&links::linkify(&marked)))
         };
         let (margin, padding) = spacing(&split, index);
@@ -324,6 +343,34 @@ pub fn parse(
     Body {
         jumbo: only_emoji(&body.plain()),
         ..body
+    }
+}
+
+fn broadcast_ink(chat: Color) -> Color {
+    let [r, g, b, _] = chat.into_linear();
+    if 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.14 {
+        Color::from_rgb8(65, 40, 0)
+    } else {
+        Color::from_rgb8(255, 225, 125)
+    }
+}
+
+fn is_ansi(block: &Block) -> bool {
+    block
+        .language
+        .as_deref()
+        .is_some_and(|language| language.eq_ignore_ascii_case("ansi"))
+}
+
+fn code_runs(block: &Block, typed: std::borrow::Cow<'_, str>) -> Vec<Run> {
+    if is_ansi(block) {
+        ansi_runs(&typed)
+    } else {
+        vec![Run {
+            text: typed.into_owned(),
+            code: true,
+            ..Run::default()
+        }]
     }
 }
 
@@ -1150,13 +1197,22 @@ impl<'c> crate::ctx::Ctx<'c> {
                 .border(crate::style::round(3));
         }
         let mut foreground = if let Some(rgb) = run.color {
-            let color = crate::style::hex(rgb);
+            let everyone = run.link.as_deref() == Some("yapfast:everyone");
+            let color = if everyone {
+                broadcast_ink(theme.chat)
+            } else {
+                crate::style::hex(rgb)
+            };
             // A mention of a person, a role or everyone, on a translucent
             // pill of its colour; other coloured text (a notice's names,
             // links and time) shows in the colour alone.
             if !code_block && run.link.as_deref().is_some_and(pilled) {
                 piece = piece
-                    .background(theme.token_colour("mention-chip", Color { a: 0.16, ..color }))
+                    .background(if everyone {
+                        Color::from_rgba8(255, 201, 49, 0.19)
+                    } else {
+                        theme.token_colour("mention-chip", Color { a: 0.16, ..color })
+                    })
                     .border(crate::style::round(4))
                     .padding(Padding {
                         top: -1.5,
@@ -1544,6 +1600,26 @@ mod tests {
     }
 
     #[test]
+    fn ansi_spoiler_reveals_only_its_own_colours() {
+        let input = "||first|| ||```ansi\n\x1b[31mred\x1b[0m\n```|| ||last||";
+        let hidden = parse(input, &[], 0, "m", |_| false);
+        assert!(hidden.parts.iter().all(|p| p.shape != Shape::Code));
+        let shown = parse(input, &[], 0, "m", |i| i == 1);
+        let code = shown.parts.iter().find(|p| p.shape == Shape::Code).unwrap();
+        assert_eq!(code.plain(), "red");
+        assert_eq!(code.runs[0].color, Some(ANSI_COLORS[1]));
+        assert_eq!(
+            shown
+                .parts
+                .iter()
+                .flat_map(|p| &p.runs)
+                .filter(|r| r.hidden)
+                .count(),
+            2
+        );
+    }
+
+    #[test]
     fn an_ansi_code_block_is_coloured_and_has_no_escape_sequences() {
         let body = parse(
             "```ANSI\n\x1b[1;31mred\x1b[0m \x1b[38;5;46mgreen\x1b[0m \x1b[38;2;1;2;3mtrue\x1b[0m\n```",
@@ -1632,6 +1708,23 @@ mod tests {
         assert_eq!(part.plain(), "\x1b[31mlet x = 1;\x1b[0m");
         let run = &part.runs[0];
         assert!(run.code && run.color.is_none() && run.background.is_none() && !run.underline);
+    }
+
+    #[test]
+    fn broadcast_mentions_use_the_same_chip_and_adapt_to_the_chat() {
+        for name in ["@everyone", "@here"] {
+            let mentions = [Mentioned {
+                text: name.into(),
+                at: vec![0],
+                color: None,
+                target: mention::Target::Everyone,
+            }];
+            let body = parse(name, &mentions, 0x123456, "m", |_| false);
+            let run = &body.parts[0].runs[0];
+            assert_eq!(run.link.as_deref(), Some("yapfast:everyone"));
+            assert!(run.color.is_some());
+        }
+        assert_ne!(broadcast_ink(Color::BLACK), broadcast_ink(Color::WHITE));
     }
 
     #[test]

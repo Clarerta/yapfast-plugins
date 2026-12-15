@@ -2,13 +2,7 @@
 //! The updater's thread (`src/plugins_update.rs`) reports its progress here
 //! while it checks for and installs a newer release.
 
-use std::{
-    sync::{
-        LazyLock,
-        atomic::{AtomicU64, Ordering},
-    },
-    time::Duration,
-};
+use std::sync::LazyLock;
 
 use iced::{
     Alignment, Color, Element, Length,
@@ -46,8 +40,8 @@ pub enum Status {
 impl Status {
     fn text(&self) -> String {
         match self {
-            Status::Checking => "Проверка обновлений…".to_owned(),
-            Status::Current => "Установлена последняя версия Yapfast".to_owned(),
+            Status::Checking => "Проверяем Clarerta/yapfast-plugins на GitHub…".to_owned(),
+            Status::Current => "Yapfast Plugins — установлена последняя версия".to_owned(),
             Status::Downloading { tag } => format!("Загружается обновление Yapfast {tag}…"),
             Status::Restarting { tag } => {
                 format!("Обновление Yapfast {tag} готово. Перезапуск…")
@@ -59,45 +53,30 @@ impl Status {
         }
     }
 
+    fn dismissible(&self) -> bool {
+        self.failed() || matches!(self, Status::Current)
+    }
+
     fn failed(&self) -> bool {
         matches!(self, Status::Failed { .. } | Status::CheckFailed { .. })
     }
 }
 
-/// The status on screen, if any, with the number of the notice that showed it.
-static STATUS: LazyLock<watch::Sender<Option<(u64, Status)>>> =
-    LazyLock::new(|| watch::Sender::new(None));
+static STATUS: LazyLock<watch::Sender<Option<Status>>> = LazyLock::new(|| watch::Sender::new(None));
 
-/// The number the next notice gets.
-static NEXT: AtomicU64 = AtomicU64::new(1);
-
-/// Shows the updater's status in the window. Call it from any thread.
-/// Returns the notice's number, for [`show_for`] to take down.
-pub fn show(status: Status) -> u64 {
-    let id = NEXT.fetch_add(1, Ordering::Relaxed);
-    STATUS.send_replace(Some((id, status)));
-    id
+pub fn show(status: Status) {
+    STATUS.send_replace(Some(status));
 }
 
-/// Shows `status` and takes it down after `duration`, unless another status
-/// took its place in the meantime.
-pub fn show_for(status: Status, duration: Duration) {
-    let id = show(status);
-    std::thread::spawn(move || {
-        std::thread::sleep(duration);
-        STATUS.send_if_modified(|current| {
-            let mine = current.as_ref().is_some_and(|(shown, _)| *shown == id);
-            if mine {
-                *current = None;
-            }
-            mine
-        });
-    });
-}
-
-/// The failure notice was dismissed.
 pub(crate) fn dismiss() {
-    STATUS.send_replace(None);
+    STATUS.send_if_modified(|current| {
+        if current.as_ref().is_some_and(Status::dismissible) {
+            *current = None;
+            true
+        } else {
+            false
+        }
+    });
 }
 
 /// Wakes the window as the status arrives or changes.
@@ -113,7 +92,7 @@ pub(crate) fn wakes() -> impl Stream<Item = ()> {
 
 /// The updater's notice, while there is one.
 pub(crate) fn view(app: &App) -> Option<Element<'_, Message>> {
-    let (_, status) = STATUS.borrow().clone()?;
+    let status = STATUS.borrow().clone()?;
     let theme = &app.theme;
     let mut line = row![].spacing(10).align_y(Alignment::Center);
     if status.failed() {
@@ -125,7 +104,7 @@ pub(crate) fn view(app: &App) -> Option<Element<'_, Message>> {
             .font(if status.failed() { MEDIUM } else { BOLD })
             .color(theme.text),
     );
-    if status.failed() {
+    if status.dismissible() {
         line = line.push(
             controls::action(
                 theme,
@@ -145,8 +124,7 @@ pub(crate) fn view(app: &App) -> Option<Element<'_, Message>> {
         theme.tooltip
     };
     let note = container(line)
-        .padding([0, 14])
-        .height(36)
+        .padding([10, 14])
         .align_y(Alignment::Center)
         .max_width(560)
         .style(move |_| container::Style {
@@ -162,4 +140,22 @@ pub(crate) fn view(app: &App) -> Option<Element<'_, Message>> {
         ]
         .into(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Status;
+
+    #[test]
+    fn only_finished_checks_can_be_dismissed() {
+        assert!(Status::Current.dismissible());
+        assert!(
+            Status::CheckFailed {
+                message: String::new()
+            }
+            .dismissible()
+        );
+        assert!(!Status::Checking.dismissible());
+        assert!(!Status::Downloading { tag: String::new() }.dismissible());
+    }
 }

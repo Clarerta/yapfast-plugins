@@ -641,10 +641,6 @@ impl App {
         if let Some(prompt) = crate::mfa::view(&self.mfa, self.ctx()) {
             layers = layers.push(self.popup(L(Layer::Mfa), prompt));
         }
-        // The plugins updater's progress, over every dialog.
-        if let Some(prompt) = crate::plugins_prompt::view(self) {
-            layers = layers.push(prompt);
-        }
         // A theme on trial's banner, over everything as Slint's is.
         if let Some(banner) = crate::settings::trial_banner(self.ctx()) {
             layers = layers.push(banner);
@@ -721,6 +717,10 @@ impl App {
         }
         if let Some(fade) = self.theme_fade.view() {
             layers = layers.push(fade);
+        }
+        // The plugins updater's progress, over every dialog.
+        if let Some(prompt) = crate::plugins_prompt::view(self) {
+            layers = layers.push(prompt);
         }
         let frame =
             crate::widgets::CtrlWheel::new(layers, zoom_turn, yapfast_core::zoom::Wheel::reset);

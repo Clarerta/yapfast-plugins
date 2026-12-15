@@ -46,9 +46,6 @@ const RESTORED_ENV: &str = "YAPFAST_PLUGINS_UPDATE_RESTORED";
 /// How long the restart notice stays on screen before Yapfast exits.
 const RESTART_NOTICE: Duration = Duration::from_secs(4);
 
-/// How long the "already up to date" notice stays on screen.
-const CURRENT_NOTICE: Duration = Duration::from_secs(5);
-
 /// Runs one update check at a time, so a manual one asked for while the
 /// startup one runs waits for it and then looks itself.
 static CHECK: Mutex<()> = Mutex::new(());
@@ -177,10 +174,7 @@ async fn run(arguments: &[String], manual: bool) -> Result<(), String> {
         Ok(Some(available)) => available,
         Ok(None) => {
             if manual {
-                yapfast_iced::show_plugins_update_for(
-                    yapfast_iced::PluginsStatus::Current,
-                    CURRENT_NOTICE,
-                );
+                yapfast_iced::show_plugins_update(yapfast_iced::PluginsStatus::Current);
             }
             return Ok(());
         }

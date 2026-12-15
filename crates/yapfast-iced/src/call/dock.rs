@@ -321,11 +321,11 @@ fn detail_line<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
     let state = ctx.state;
     let voice = &state.voice;
     let detail = if state.preview {
-        format!("{} · Sample", voice.name)
+        format!("{} В· Sample", voice.name)
     } else if voice.end_to_end {
-        format!("{} · End-to-end encrypted", voice.name)
+        format!("{} В· End-to-end encrypted", voice.name)
     } else {
-        format!("{} · Secure connection", voice.name)
+        format!("{} В· Secure connection", voice.name)
     };
     let (muted, lit) = (theme.muted, theme.text);
     let line = button(
@@ -389,24 +389,28 @@ fn sharing_line<'a>(
     let words = if !live {
         super::stage::share_status(voice).to_owned()
     } else if watchers > 0 {
-        format!("Streaming to {} · {watchers} watching", voice.name)
+        format!("Streaming to {} В· {watchers} watching", voice.name)
     } else {
         format!("Streaming to {}", voice.name)
     };
     row![
         container(lead).width(LEAD).align_y(Alignment::Center),
-        column![
-            text("Your screen")
-                .size(14)
-                .font(BOLD)
-                .color(theme.text)
-                .wrapping(text::Wrapping::None),
-            text(words)
-                .size(13)
-                .color(theme.muted)
-                .wrapping(text::Wrapping::None),
-        ]
-        .width(Length::Fill),
+        container(
+            column![
+                text("Your screen")
+                    .size(14)
+                    .font(BOLD)
+                    .color(theme.text)
+                    .wrapping(text::Wrapping::None),
+                text(words)
+                    .size(13)
+                    .color(theme.muted)
+                    .wrapping(text::Wrapping::None),
+            ]
+            .width(Length::Fill)
+        )
+        .width(Length::Fill)
+        .clip(true),
         dock_icon(
             ctx,
             Icon::ScreenShareOff,
