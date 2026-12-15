@@ -36,6 +36,8 @@ pub struct Shell {
     updates: Arc<Mutex<Updating>>,
     /// Where pasted pictures are saved, until Yapfast closes.
     pasted: Arc<Mutex<Option<tempfile::TempDir>>>,
+    /// What a plugins update starts the new version with.
+    restart: Vec<String>,
 }
 
 /// What the last look at the releases found, and an update under way. The
@@ -67,6 +69,7 @@ impl Shell {
         runtime: Arc<BackgroundRuntime>,
         preview: bool,
         instance: crate::instance::Instance,
+        restart: Vec<String>,
     ) -> Arc<Self> {
         Arc::new(Self {
             runtime,
@@ -75,6 +78,7 @@ impl Shell {
             tell: OnceLock::new(),
             updates: Arc::default(),
             pasted: Arc::default(),
+            restart,
         })
     }
 
@@ -124,6 +128,7 @@ fn the_replacement_can_claim_the_folder_before_the_old_process_exits() {
         Arc::new(BackgroundRuntime::new().expect("background workers")),
         false,
         instance,
+        Vec::new(),
     );
     yapfast_iced::Desktop::start(&*shell, Arc::new(|_| {}));
     assert!(matches!(claim(), Start::Handed));
@@ -473,6 +478,11 @@ impl yapfast_iced::Desktop for Shell {
 
     fn updates(&self) -> Option<&dyn yapfast_iced::Updates> {
         Some(self)
+    }
+
+    fn check_plugins_update(&self) {
+        #[cfg(windows)]
+        crate::plugins_update::check_now(self.runtime.clone(), self.restart.clone());
     }
 }
 

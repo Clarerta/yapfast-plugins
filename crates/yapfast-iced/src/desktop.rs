@@ -340,6 +340,9 @@ pub trait Desktop: Send + Sync {
     fn updates(&self) -> Option<&dyn Updates> {
         None
     }
+    /// Checks this fork's releases for a newer plugins build, shown in the
+    /// window as it downloads and installs it.
+    fn check_plugins_update(&self) {}
     /// What reads the files a paste attaches: files copied in a file
     /// manager, or a picture saved to a file; it gives none for text. It
     /// blocks while the copying app sends its data, so it runs off the

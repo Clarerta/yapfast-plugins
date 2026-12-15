@@ -16,7 +16,7 @@ use std::{
     io::{Read as _, Write as _},
     path::{Path, PathBuf},
     process::Command,
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
@@ -45,6 +45,13 @@ const RESTORED_ENV: &str = "YAPFAST_PLUGINS_UPDATE_RESTORED";
 
 /// How long the restart notice stays on screen before Yapfast exits.
 const RESTART_NOTICE: Duration = Duration::from_secs(4);
+
+/// How long the "already up to date" notice stays on screen.
+const CURRENT_NOTICE: Duration = Duration::from_secs(5);
+
+/// Runs one update check at a time, so a manual one asked for while the
+/// startup one runs waits for it and then looks itself.
+static CHECK: Mutex<()> = Mutex::new(());
 
 /// How long the helper waits for the old process to exit.
 const EXIT_TIMEOUT_MS: u32 = 60_000;
@@ -93,8 +100,13 @@ pub fn spawn(runtime: Arc<BackgroundRuntime>, arguments: Vec<String>) {
     let spawned = std::thread::Builder::new()
         .name("yapfast-plugins-update".into())
         .spawn(move || {
-            if let Err(error) = runtime.block_on(run(&arguments)) {
-                tracing::info!(%error, "plugins update check found nothing to install");
+            {
+                let _running = CHECK
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if let Err(error) = runtime.block_on(run(&arguments, false)) {
+                    tracing::info!(%error, "plugins update check found nothing to install");
+                }
             }
             cleanup_old();
         });
@@ -103,33 +115,91 @@ pub fn spawn(runtime: Arc<BackgroundRuntime>, arguments: Vec<String>) {
     }
 }
 
+/// Checks now because the person asked from the tray menu, showing the
+/// progress and the result in the window. A newer release installs and
+/// restarts as the startup check does.
+pub fn check_now(runtime: Arc<BackgroundRuntime>, arguments: Vec<String>) {
+    if build_info::current().channel() == Channel::Development {
+        yapfast_iced::show_plugins_update(yapfast_iced::PluginsStatus::CheckFailed {
+            message: "сборка для разработки не обновляется".into(),
+        });
+        return;
+    }
+    yapfast_iced::show_plugins_update(yapfast_iced::PluginsStatus::Checking);
+    let spawned = std::thread::Builder::new()
+        .name("yapfast-plugins-update".into())
+        .spawn(move || {
+            let _running = CHECK
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Err(error) = runtime.block_on(run(&arguments, true)) {
+                tracing::info!(%error, "plugins update check failed");
+            }
+        });
+    if let Err(error) = spawned {
+        let message = format!("could not start the updater: {error}");
+        yapfast_iced::show_plugins_update(yapfast_iced::PluginsStatus::CheckFailed { message });
+    }
+}
+
+/// A failed check: a manual one says so in the window; a startup one only
+/// logs it.
+fn check_failed(manual: bool, error: String) -> String {
+    if manual {
+        yapfast_iced::show_plugins_update(yapfast_iced::PluginsStatus::CheckFailed {
+            message: error.clone(),
+        });
+    }
+    error
+}
+
+/// A failed installation, shown in the window for both kinds of check.
+fn install_failed(error: String) -> String {
+    yapfast_iced::show_plugins_update(yapfast_iced::PluginsStatus::Failed {
+        message: error.clone(),
+    });
+    error
+}
+
 /// Asks GitHub, downloads and checks a newer release, then installs it.
-async fn run(arguments: &[String]) -> Result<(), String> {
+async fn run(arguments: &[String], manual: bool) -> Result<(), String> {
     let build = build_info::current();
     let current_text = build.version();
-    let current = Version::parse(current_text).ok_or("this build's version isn't a version")?;
-    let client = update::client()?;
-    let latest = fetch_latest(&client).await?;
-    let Some(available) = newer_release(latest, &current)? else {
-        return Ok(());
+    let Some(current) = Version::parse(current_text) else {
+        let error = "this build's version isn't a version".to_owned();
+        return Err(check_failed(manual, error));
     };
-    let program = std::env::current_exe().map_err(|error| error.to_string())?;
-    let folder = program.parent().ok_or("Yapfast has no folder")?;
+    let client = update::client().map_err(|error| check_failed(manual, error))?;
+    let latest = fetch_latest(&client)
+        .await
+        .map_err(|error| check_failed(manual, error))?;
+    let available = match newer_release(latest, &current) {
+        Ok(Some(available)) => available,
+        Ok(None) => {
+            if manual {
+                yapfast_iced::show_plugins_update_for(
+                    yapfast_iced::PluginsStatus::Current,
+                    CURRENT_NOTICE,
+                );
+            }
+            return Ok(());
+        }
+        Err(error) => return Err(check_failed(manual, error)),
+    };
+    let program = std::env::current_exe().map_err(|error| install_failed(error.to_string()))?;
+    let folder = program
+        .parent()
+        .ok_or_else(|| install_failed("Yapfast has no folder".into()))?;
     if !writable(folder) {
-        return Err(format!("Yapfast can't write to {}", folder.display()));
+        return Err(install_failed(format!(
+            "Yapfast can't write to {}",
+            folder.display()
+        )));
     }
     yapfast_iced::show_plugins_update(yapfast_iced::PluginsStatus::Downloading {
         tag: available.tag.clone(),
     });
-    let new_exe = match prepare(&client, &available).await {
-        Ok(path) => path,
-        Err(error) => {
-            yapfast_iced::show_plugins_update(yapfast_iced::PluginsStatus::Failed {
-                message: error.clone(),
-            });
-            return Err(error);
-        }
-    };
+    let new_exe = prepare(&client, &available).await.map_err(install_failed)?;
     yapfast_iced::show_plugins_update(yapfast_iced::PluginsStatus::Restarting {
         tag: available.tag,
     });
@@ -148,13 +218,9 @@ async fn run(arguments: &[String]) -> Result<(), String> {
     }
     match command.spawn() {
         Ok(_) => std::process::exit(0),
-        Err(error) => {
-            let message = format!("could not start the updater: {error}");
-            yapfast_iced::show_plugins_update(yapfast_iced::PluginsStatus::Failed {
-                message: message.clone(),
-            });
-            Err(message)
-        }
+        Err(error) => Err(install_failed(format!(
+            "could not start the updater: {error}"
+        ))),
     }
 }
 

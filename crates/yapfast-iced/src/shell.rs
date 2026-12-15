@@ -483,11 +483,18 @@ impl App {
                 self.client.dispatch(Action::Voice(voice::Command::Leave));
                 self.sync()
             }
-            // About isn't open to show what the look finds, so a newer
-            // release is told of in a notification, as a timed look does.
+            // The plugins build checks this fork's releases on Windows,
+            // opening the window so its notice shows the progress and result.
+            // Elsewhere the desktop's own update check still runs.
             Heard::Tray(TrayChoice::CheckForUpdates) => {
-                crate::updates::look_for_updates(self, true);
-                Task::none()
+                if cfg!(windows) {
+                    let open = self.open_window();
+                    desktop::desktop().check_plugins_update();
+                    open
+                } else {
+                    crate::updates::look_for_updates(self, true);
+                    Task::none()
+                }
             }
             Heard::Tray(TrayChoice::Restart) => self.restart(),
             Heard::Tray(TrayChoice::Quit) => self.quit(),

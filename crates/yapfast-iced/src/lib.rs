@@ -165,7 +165,9 @@ pub use desktop::{
 };
 /// The window the desktop's parts act on, by its handles.
 pub use iced::window::Window;
-pub use plugins_prompt::{Status as PluginsStatus, show as show_plugins_update};
+pub use plugins_prompt::{
+    Status as PluginsStatus, show as show_plugins_update, show_for as show_plugins_update_for,
+};
 pub use see_through::Backdrop;
 pub use settings::Build;
 

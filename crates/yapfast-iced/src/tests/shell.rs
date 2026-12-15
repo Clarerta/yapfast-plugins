@@ -88,7 +88,7 @@ fn closing_with_a_tray_drops_the_window_and_the_tray_brings_it_back() {
 }
 
 #[test]
-fn checking_for_updates_from_the_tray_keeps_the_window_closed() {
+fn checking_for_updates_from_the_tray_opens_the_window_for_the_plugins_updater() {
     let (mut app, _folder) = preview();
     with_tray(&mut app, true);
     let id = app.shell.window.expect("the window");
@@ -97,7 +97,7 @@ fn checking_for_updates_from_the_tray_keeps_the_window_closed() {
 
     heard(&mut app, Heard::Tray(TrayChoice::CheckForUpdates));
 
-    assert!(app.shell.window.is_none());
+    assert_eq!(app.shell.window.is_some(), cfg!(windows));
     assert!(!app.win.settings.is_open());
 }
 

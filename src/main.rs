@@ -443,12 +443,13 @@ fn launch(
     }
     yapfast_core::keep_discord_files(&root);
     let runtime = std::sync::Arc::new(runtime);
-    let shell = desktop::Shell::new(runtime.clone(), preview, instance);
+    let restart = start.restart_arguments();
+    let shell = desktop::Shell::new(runtime.clone(), preview, instance, restart.clone());
     // Release builds check this fork's GitHub releases in the background and
     // offer a newer version without holding up the window.
     #[cfg(all(windows, feature = "desktop"))]
     if !preview && !start.background {
-        plugins_update::spawn(runtime.clone(), start.restart_arguments());
+        plugins_update::spawn(runtime.clone(), restart.clone());
     }
     let ran = yapfast_iced::run(
         runtime,
@@ -476,7 +477,6 @@ fn launch(
         },
     );
     shell.closed();
-    let restart = start.restart_arguments();
     match ran? {
         yapfast_iced::Exit::Closed => Ok(()),
         yapfast_iced::Exit::Update => match shell.take_prepared() {

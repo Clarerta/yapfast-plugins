@@ -1,8 +1,14 @@
 //! The plugins build's updater messages, drawn inside the window.
 //! The updater's thread (`src/plugins_update.rs`) reports its progress here
-//! while it downloads and installs a newer release on its own.
+//! while it checks for and installs a newer release.
 
-use std::sync::LazyLock;
+use std::{
+    sync::{
+        LazyLock,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
 
 use iced::{
     Alignment, Color, Element, Length,
@@ -20,39 +26,73 @@ use crate::{
     style,
 };
 
-/// What the automatic updater is doing, as the notice shows it.
+/// What the updater is doing, as the notice shows it.
 #[derive(Clone, Debug)]
 pub enum Status {
+    /// A manual check is asking GitHub for the newest release.
+    Checking,
+    /// The manual check found no newer release.
+    Current,
     /// A newer release is being downloaded.
     Downloading { tag: String },
     /// It is installed and Yapfast is about to restart into it.
     Restarting { tag: String },
     /// Installing it failed; Yapfast stays on the current version.
     Failed { message: String },
+    /// Asking GitHub for the newest release failed.
+    CheckFailed { message: String },
 }
 
 impl Status {
     fn text(&self) -> String {
         match self {
+            Status::Checking => "Проверка обновлений…".to_owned(),
+            Status::Current => "Установлена последняя версия Yapfast".to_owned(),
             Status::Downloading { tag } => format!("Загружается обновление Yapfast {tag}…"),
             Status::Restarting { tag } => {
                 format!("Обновление Yapfast {tag} готово. Перезапуск…")
             }
             Status::Failed { message } => format!("Не удалось обновить Yapfast: {message}"),
+            Status::CheckFailed { message } => {
+                format!("Не удалось проверить обновления: {message}")
+            }
         }
     }
 
     fn failed(&self) -> bool {
-        matches!(self, Status::Failed { .. })
+        matches!(self, Status::Failed { .. } | Status::CheckFailed { .. })
     }
 }
 
-/// The status on screen, if any.
-static STATUS: LazyLock<watch::Sender<Option<Status>>> = LazyLock::new(|| watch::Sender::new(None));
+/// The status on screen, if any, with the number of the notice that showed it.
+static STATUS: LazyLock<watch::Sender<Option<(u64, Status)>>> =
+    LazyLock::new(|| watch::Sender::new(None));
+
+/// The number the next notice gets.
+static NEXT: AtomicU64 = AtomicU64::new(1);
 
 /// Shows the updater's status in the window. Call it from any thread.
-pub fn show(status: Status) {
-    STATUS.send_replace(Some(status));
+/// Returns the notice's number, for [`show_for`] to take down.
+pub fn show(status: Status) -> u64 {
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    STATUS.send_replace(Some((id, status)));
+    id
+}
+
+/// Shows `status` and takes it down after `duration`, unless another status
+/// took its place in the meantime.
+pub fn show_for(status: Status, duration: Duration) {
+    let id = show(status);
+    std::thread::spawn(move || {
+        std::thread::sleep(duration);
+        STATUS.send_if_modified(|current| {
+            let mine = current.as_ref().is_some_and(|(shown, _)| *shown == id);
+            if mine {
+                *current = None;
+            }
+            mine
+        });
+    });
 }
 
 /// The failure notice was dismissed.
@@ -73,7 +113,7 @@ pub(crate) fn wakes() -> impl Stream<Item = ()> {
 
 /// The updater's notice, while there is one.
 pub(crate) fn view(app: &App) -> Option<Element<'_, Message>> {
-    let status = STATUS.borrow().clone()?;
+    let (_, status) = STATUS.borrow().clone()?;
     let theme = &app.theme;
     let mut line = row![].spacing(10).align_y(Alignment::Center);
     if status.failed() {
