@@ -641,7 +641,7 @@ impl App {
         if let Some(prompt) = crate::mfa::view(&self.mfa, self.ctx()) {
             layers = layers.push(self.popup(L(Layer::Mfa), prompt));
         }
-        // A newer plugins build, over every dialog.
+        // The plugins updater's progress, over every dialog.
         if let Some(prompt) = crate::plugins_prompt::view(self) {
             layers = layers.push(prompt);
         }

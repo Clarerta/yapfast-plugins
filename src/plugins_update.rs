@@ -2,13 +2,13 @@
 //!
 //! At start, in the background, a release build asks GitHub for the newest
 //! published release of `Clarerta/yapfast-plugins`. When its tag is newer than this build's
-//! version, the release's `yapfast.exe` is downloaded to the temporary folder,
-//! checked against the release's `SHA256SUMS.txt`, and offered in a dialog
-//! inside the window. Agreeing starts a helper copy of this program that waits for this
-//! process to exit, swaps the executable (keeping the previous one beside it),
-//! and starts the new version. If the new version exits right away, the helper
-//! puts the previous one back. The old file is removed after the next start
-//! has stayed up.
+//! version, the release's `yapfast.exe` is downloaded to the temporary folder
+//! and checked against the release's `SHA256SUMS.txt` while the window shows
+//! the progress. Then, without asking, a helper copy of this program is started;
+//! it waits for this process to exit, swaps the executable (keeping the previous
+//! one beside it), and starts the new version. If the new version exits right
+//! away, the helper puts the previous one back and starts it with update checks
+//! skipped. The old file is removed after the next start has stayed up.
 
 use std::{
     ffi::OsString,
@@ -39,7 +39,12 @@ const SUMS_ASSET: &str = "SHA256SUMS.txt";
 /// The argument that makes this program the helper that swaps the executable.
 pub const HELPER_ARGUMENT: &str = "--plugins-update-helper";
 
-const PROMPT_TITLE: &str = "Yapfast Update";
+/// Set by the helper when it starts a restored previous version, so that it
+/// doesn't immediately try the same update again.
+const RESTORED_ENV: &str = "YAPFAST_PLUGINS_UPDATE_RESTORED";
+
+/// How long the restart notice stays on screen before Yapfast exits.
+const RESTART_NOTICE: Duration = Duration::from_secs(4);
 
 /// How long the helper waits for the old process to exit.
 const EXIT_TIMEOUT_MS: u32 = 60_000;
@@ -59,9 +64,6 @@ struct Latest {
     prerelease: bool,
     #[serde(default)]
     assets: Vec<Asset>,
-    /// The release's notes; GitHub sends null when there are none.
-    #[serde(default)]
-    body: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -75,7 +77,6 @@ struct Available {
     tag: String,
     exe_url: String,
     sums_url: String,
-    notes: String,
 }
 
 /// Starts the background check when this is a release build and the person
@@ -83,6 +84,10 @@ struct Available {
 pub fn spawn(runtime: Arc<BackgroundRuntime>, arguments: Vec<String>) {
     if build_info::current().channel() == Channel::Development {
         tracing::debug!("development build: skipping plugins update check");
+        return;
+    }
+    if std::env::var_os(RESTORED_ENV).is_some() {
+        tracing::info!("the previous version was restored; skipping plugins update check");
         return;
     }
     let spawned = std::thread::Builder::new()
@@ -98,7 +103,7 @@ pub fn spawn(runtime: Arc<BackgroundRuntime>, arguments: Vec<String>) {
     }
 }
 
-/// Asks GitHub, downloads and checks a newer release, and offers to install it.
+/// Asks GitHub, downloads and checks a newer release, then installs it.
 async fn run(arguments: &[String]) -> Result<(), String> {
     let build = build_info::current();
     let current_text = build.version();
@@ -113,19 +118,23 @@ async fn run(arguments: &[String]) -> Result<(), String> {
     if !writable(folder) {
         return Err(format!("Yapfast can't write to {}", folder.display()));
     }
-    let sums = fetch_sums(&client, &available.sums_url).await?;
-    let expected = sum_for(&sums, EXE_ASSET)
-        .ok_or_else(|| format!("{SUMS_ASSET} has no sum for {EXE_ASSET}"))?;
-    let new_exe = cached_or_download(&client, &available, &expected).await?;
-    // In the window itself; this thread waits for the answer.
-    let update = yapfast_iced::ask_plugins_update(yapfast_iced::PluginsOffer {
-        tag: available.tag,
-        current: current_text.to_owned(),
-        notes: available.notes,
+    yapfast_iced::show_plugins_update(yapfast_iced::PluginsStatus::Downloading {
+        tag: available.tag.clone(),
     });
-    if !update {
-        return Ok(());
-    }
+    let new_exe = match prepare(&client, &available).await {
+        Ok(path) => path,
+        Err(error) => {
+            yapfast_iced::show_plugins_update(yapfast_iced::PluginsStatus::Failed {
+                message: error.clone(),
+            });
+            return Err(error);
+        }
+    };
+    yapfast_iced::show_plugins_update(yapfast_iced::PluginsStatus::Restarting {
+        tag: available.tag,
+    });
+    // Let the window show the notice before this process ends.
+    std::thread::sleep(RESTART_NOTICE);
     let mut command = Command::new(&program);
     command
         .arg(HELPER_ARGUMENT)
@@ -140,10 +149,22 @@ async fn run(arguments: &[String]) -> Result<(), String> {
     match command.spawn() {
         Ok(_) => std::process::exit(0),
         Err(error) => {
-            tell_error(&format!("Could not start the updater: {error}"));
-            Ok(())
+            let message = format!("could not start the updater: {error}");
+            yapfast_iced::show_plugins_update(yapfast_iced::PluginsStatus::Failed {
+                message: message.clone(),
+            });
+            Err(message)
         }
     }
+}
+
+/// Fetches the release's checksums and gets the verified executable, from the
+/// cache if it is already there.
+async fn prepare(client: &reqwest::Client, available: &Available) -> Result<PathBuf, String> {
+    let sums = fetch_sums(client, &available.sums_url).await?;
+    let expected = sum_for(&sums, EXE_ASSET)
+        .ok_or_else(|| format!("{SUMS_ASSET} has no sum for {EXE_ASSET}"))?;
+    cached_or_download(client, available, &expected).await
 }
 
 /// The helper: `yapfast --plugins-update-helper PID NEW_EXE TARGET [ARGUMENTS...]`.
@@ -178,18 +199,18 @@ fn swap(pid: u32, new_exe: &Path, target: &Path, relaunch: &[OsString]) -> Resul
         .map_err(|error| format!("could not move {} aside: {error}", target.display()))?;
     if let Err(error) = std::fs::copy(new_exe, target) {
         let _ = std::fs::rename(&old, target);
-        let _ = start(target, relaunch);
+        let _ = start(target, relaunch, true);
         return Err(format!(
             "could not put the new yapfast.exe in place: {error}"
         ));
     }
     let _ = std::fs::remove_file(new_exe);
-    let mut child = match start(target, relaunch) {
+    let mut child = match start(target, relaunch, false) {
         Ok(child) => child,
         Err(error) => {
             let _ = std::fs::remove_file(target);
             let _ = std::fs::rename(&old, target);
-            let _ = start(target, relaunch);
+            let _ = start(target, relaunch, true);
             return Err(format!("could not start the new Yapfast: {error}"));
         }
     };
@@ -203,7 +224,7 @@ fn swap(pid: u32, new_exe: &Path, target: &Path, relaunch: &[OsString]) -> Resul
                     "the new Yapfast exited ({status}) and the previous one couldn't be restored: {error}"
                 ));
             }
-            let _ = start(target, relaunch);
+            let _ = start(target, relaunch, true);
             Err(format!(
                 "the new Yapfast exited right away ({status}); restored the previous version"
             ))
@@ -214,8 +235,19 @@ fn swap(pid: u32, new_exe: &Path, target: &Path, relaunch: &[OsString]) -> Resul
     }
 }
 
-fn start(program: &Path, arguments: &[OsString]) -> std::io::Result<std::process::Child> {
-    Command::new(program).args(arguments).spawn()
+fn start(
+    program: &Path,
+    arguments: &[OsString],
+    restored: bool,
+) -> std::io::Result<std::process::Child> {
+    let mut command = Command::new(program);
+    command.args(arguments);
+    if restored {
+        command.env(RESTORED_ENV, "1");
+    } else {
+        command.env_remove(RESTORED_ENV);
+    }
+    command.spawn()
 }
 
 /// Waits for the process with `pid` to end, for at most [`EXIT_TIMEOUT_MS`].
@@ -308,7 +340,6 @@ fn newer_release(latest: Latest, current: &Version) -> Result<Option<Available>,
         tag: latest.tag_name,
         exe_url,
         sums_url,
-        notes: latest.body.unwrap_or_default(),
     }))
 }
 
@@ -433,28 +464,6 @@ fn writable(folder: &Path) -> bool {
         .is_ok()
 }
 
-fn wide(text: &str) -> Vec<u16> {
-    text.encode_utf16().chain(std::iter::once(0)).collect()
-}
-
-fn tell_error(message: &str) {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        MB_ICONERROR, MB_OK, MB_SETFOREGROUND, MB_TOPMOST, MessageBoxW,
-    };
-    let message = wide(message);
-    let title = wide(PROMPT_TITLE);
-    // SAFETY: both pointers are NUL-terminated UTF-16 strings that outlive the
-    // call; a null owner window is allowed.
-    unsafe {
-        MessageBoxW(
-            std::ptr::null_mut(),
-            message.as_ptr(),
-            title.as_ptr(),
-            MB_OK | MB_ICONERROR | MB_TOPMOST | MB_SETFOREGROUND,
-        );
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -468,7 +477,6 @@ mod tests {
             tag_name: tag.into(),
             draft: false,
             prerelease: false,
-            body: None,
             assets: vec![
                 Asset {
                     name: EXE_ASSET.into(),

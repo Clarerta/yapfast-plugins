@@ -63,7 +63,7 @@ impl App {
             system_theme(),
             drops,
             Self::shell_subscription(),
-            // The plugins update dialog arrives from the updater's thread.
+            // The plugins updater's status arrives from its own thread.
             Subscription::run(crate::plugins_prompt::wakes).map(|()| Message::Nothing),
         ];
         if !self.recording_keybind() {

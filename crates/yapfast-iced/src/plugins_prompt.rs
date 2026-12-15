@@ -1,66 +1,69 @@
-//! The plugins build's "update available" dialog, drawn inside the window.
-//! The updater's thread (`src/plugins_update.rs`) asks with [`ask`], which
-//! waits until the person picks one of the two buttons.
+//! The plugins build's updater messages, drawn inside the window.
+//! The updater's thread (`src/plugins_update.rs`) reports its progress here
+//! while it downloads and installs a newer release on its own.
 
-use std::sync::{LazyLock, Mutex, PoisonError, mpsc};
+use std::sync::LazyLock;
 
 use iced::{
-    Element, Length,
+    Alignment, Color, Element, Length,
     futures::Stream,
     widget::{Space, column, container, row, text},
 };
 use tokio::sync::watch;
+use yapfast_core::themes::package::art::ArtSurface;
 
 use crate::{
     app::{App, Message},
     controls::{self, Kind},
-    dialog::dialog,
-    fonts::BOLD,
-    widgets::scroll_view,
+    fonts::{BOLD, MEDIUM},
+    pictures::Icon,
+    style,
 };
 
-/// A newer release, as the dialog shows it.
+/// What the automatic updater is doing, as the notice shows it.
 #[derive(Clone, Debug)]
-pub struct Offer {
-    /// The release's tag, such as `v0.5.0-plugins.6`.
-    pub tag: String,
-    /// This build's version.
-    pub current: String,
-    /// The release's notes, as plain text.
-    pub notes: String,
+pub enum Status {
+    /// A newer release is being downloaded.
+    Downloading { tag: String },
+    /// It is installed and Yapfast is about to restart into it.
+    Restarting { tag: String },
+    /// Installing it failed; Yapfast stays on the current version.
+    Failed { message: String },
 }
 
-/// The offer on screen, if any.
-static OFFER: LazyLock<watch::Sender<Option<Offer>>> = LazyLock::new(|| watch::Sender::new(None));
-/// Where its answer goes.
-static ANSWER: Mutex<Option<mpsc::Sender<bool>>> = Mutex::new(None);
+impl Status {
+    fn text(&self) -> String {
+        match self {
+            Status::Downloading { tag } => format!("Загружается обновление Yapfast {tag}…"),
+            Status::Restarting { tag } => {
+                format!("Обновление Yapfast {tag} готово. Перезапуск…")
+            }
+            Status::Failed { message } => format!("Не удалось обновить Yapfast: {message}"),
+        }
+    }
 
-/// Shows the dialog and waits for the answer: whether to update now. Call it
-/// from a thread of its own, never the window's.
-pub fn ask(offer: Offer) -> bool {
-    let (sender, receiver) = mpsc::channel();
-    *ANSWER.lock().unwrap_or_else(PoisonError::into_inner) = Some(sender);
-    OFFER.send_replace(Some(offer));
-    receiver.recv().unwrap_or(false)
-}
-
-/// Whether the dialog shows.
-pub(crate) fn open() -> bool {
-    OFFER.borrow().is_some()
-}
-
-/// A button was pressed: the dialog closes and [`ask`] returns.
-pub(crate) fn answer(update: bool) {
-    OFFER.send_replace(None);
-    if let Some(sender) = ANSWER.lock().unwrap_or_else(PoisonError::into_inner).take() {
-        sender.send(update).ok();
+    fn failed(&self) -> bool {
+        matches!(self, Status::Failed { .. })
     }
 }
 
-/// Wakes the window as an offer arrives or goes.
+/// The status on screen, if any.
+static STATUS: LazyLock<watch::Sender<Option<Status>>> = LazyLock::new(|| watch::Sender::new(None));
+
+/// Shows the updater's status in the window. Call it from any thread.
+pub fn show(status: Status) {
+    STATUS.send_replace(Some(status));
+}
+
+/// The failure notice was dismissed.
+pub(crate) fn dismiss() {
+    STATUS.send_replace(None);
+}
+
+/// Wakes the window as the status arrives or changes.
 pub(crate) fn wakes() -> impl Stream<Item = ()> {
-    let mut receiver = OFFER.subscribe();
-    // An offer made before the window listened still wakes it.
+    let mut receiver = STATUS.subscribe();
+    // A status set before the window listened still wakes it.
     receiver.mark_changed();
     iced::futures::stream::unfold(receiver, |mut receiver| async move {
         receiver.changed().await.ok()?;
@@ -68,55 +71,55 @@ pub(crate) fn wakes() -> impl Stream<Item = ()> {
     })
 }
 
-/// The dialog, while there's an offer.
+/// The updater's notice, while there is one.
 pub(crate) fn view(app: &App) -> Option<Element<'_, Message>> {
-    let offer = OFFER.borrow().clone()?;
+    let status = STATUS.borrow().clone()?;
     let theme = &app.theme;
-    let mut body = column![
-        text("Доступно обновление")
-            .size(20)
-            .font(BOLD)
+    let mut line = row![].spacing(10).align_y(Alignment::Center);
+    if status.failed() {
+        line = line.push(app.look().glyph(Icon::TriangleAlert, 18, theme.accent));
+    }
+    line = line.push(
+        text(status.text())
+            .size(14)
+            .font(if status.failed() { MEDIUM } else { BOLD })
             .color(theme.text),
-        text(format!("Yapfast {} (у тебя v{})", offer.tag, offer.current))
-            .size(15)
-            .color(theme.secondary),
-    ]
-    .spacing(12)
-    .padding(20);
-    if !offer.notes.trim().is_empty() {
-        let notes = scroll_view(
-            container(text(offer.notes).size(14).color(theme.text))
-                .padding(12)
-                .width(Length::Fill),
-        )
-        .style(crate::style::scrollbar(theme));
-        let sunken = theme.sunken;
-        body = body.push(
-            container(notes)
-                .max_height(220)
-                .width(Length::Fill)
-                .style(move |_| crate::style::rounded(sunken, 8)),
+    );
+    if status.failed() {
+        line = line.push(
+            controls::action(
+                theme,
+                "Скрыть",
+                Kind::Ghost,
+                Some(Message::PluginsUpdateDismiss),
+            )
+            .small(),
         );
     }
-    body = body.push(
-        row![
-            Space::new().width(Length::Fill),
-            Element::from(controls::action(
-                theme,
-                "Позже",
-                Kind::Ghost,
-                Some(Message::PluginsUpdate(false)),
-            )),
-            Element::from(controls::action(
-                theme,
-                "Обновить и перезапустить",
-                Kind::Primary,
-                Some(Message::PluginsUpdate(true)),
-            )),
+    let surface = ArtSurface::Toast;
+    let decorated =
+        app.themes.decorates(&theme.id, surface) || theme.package_paint("raised").is_some();
+    let tip = if decorated {
+        Color::TRANSPARENT
+    } else {
+        theme.tooltip
+    };
+    let note = container(line)
+        .padding([0, 14])
+        .height(36)
+        .align_y(Alignment::Center)
+        .max_width(560)
+        .style(move |_| container::Style {
+            border: theme.surface_border("toast", 18.0, 0.0, Color::TRANSPARENT),
+            shadow: theme.surface_shadow("toast", style::raised_shadow()),
+            ..style::rounded(tip, theme.surface_radius("toast", 18.0))
+        });
+    let note = crate::theme_art::surface(note, app.ctx(), surface);
+    Some(
+        column![
+            Space::new().height(crate::window_bar::bar_height(app) + 12.0),
+            container(note).center_x(Length::Fill)
         ]
-        .spacing(8),
-    );
-    let width = 440f32.min(app.window.width - 48.0);
-    // A click beside it does nothing, so it isn't dismissed by accident.
-    Some(dialog(theme, body.into(), width, Message::Nothing))
+        .into(),
+    )
 }

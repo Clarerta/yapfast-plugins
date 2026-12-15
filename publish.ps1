@@ -142,4 +142,4 @@ if ($LASTEXITCODE -ne 0) {
     Stop-Publish 'gh release create failed'
 }
 
-Write-Host "Published Yapfast $Version. Older copies will offer it on their next start." -ForegroundColor Green
+Write-Host "Published Yapfast $Version. Older copies will install it on their next start." -ForegroundColor Green
