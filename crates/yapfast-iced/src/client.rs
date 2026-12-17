@@ -168,6 +168,22 @@ impl Client {
         self.backend = None;
     }
 
+    /// A locally confirmed, visible pairing message. Never touch the draft.
+    #[cfg(windows)]
+    pub(crate) fn send_assistance_dm(&mut self, room: String, body: String) {
+        use yapfast_core::chat::{Command, SendOptions};
+        self.execute(vec![Effect::Backend(Command::Send {
+            room,
+            body,
+            options: SendOptions {
+                silent: true,
+                quiet_reply: true,
+            },
+            reply: None,
+            files: Vec::new(),
+        })])
+    }
+
     fn execute(&mut self, effects: Vec<Effect>) {
         for effect in effects {
             match effect {

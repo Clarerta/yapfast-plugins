@@ -105,8 +105,10 @@ mod tests {
         assert!(!viewer.current(&voice));
     }
 }
+mod pair;
 #[cfg(test)]
 mod relay;
+use pair::Exchange;
 mod target;
 mod wire;
 use super::{Event, stage};
@@ -130,6 +132,9 @@ pub enum Packet {
 
 #[derive(Clone)]
 pub enum Control {
+    Ask,
+    Respond,
+    Connect,
     Desktop,
     Open(Option<String>),
     Edit(String),
@@ -154,12 +159,17 @@ pub(crate) fn msg(c: Control) -> Message {
 
 #[derive(Default)]
 pub(super) struct Panel {
+    share_started: u64,
+    seen: u64,
+    relay: String,
+    last_list: Weak<Vec<Arc<yapfast_core::chat::ChatMessage>>>,
     target: Option<target::Target>,
     session: Option<Session>,
     generation: u64,
     error: bool,
 }
 struct Session {
+    exchange: Exchange,
     scope: Scope,
     peer: String,
     input: String,
@@ -171,6 +181,9 @@ struct Session {
 }
 #[derive(PartialEq, Eq)]
 enum Status {
+    Asked,
+    Incoming,
+    Offer,
     Setup,
     Waiting,
     Confirm,
@@ -198,6 +211,7 @@ impl Panel {
     pub(super) fn select(&mut self, window: Option<u64>) {
         self.session = None;
         self.error = false;
+        self.share_started = pair::now();
         self.target = window.and_then(target::Target::capture);
     }
     pub(super) fn viewer(&self, id: &str) -> bool {
@@ -213,6 +227,12 @@ pub(crate) fn follow(app: &mut App) {
     if !app.layout.prefs.plugin_remote_control {
         app.call.assist.error = false;
     }
+    if app.layout.prefs.plugin_remote_control
+        && (app.call.assist.target.is_some() || app.call.assist.session.is_some())
+        && stage::stage_shown(app)
+    {
+        pair::scan(&mut app.call.assist, app.client.state());
+    }
     if app.call.assist.session.is_none() {
         return;
     }
@@ -222,6 +242,8 @@ pub(crate) fn follow(app: &mut App) {
     if let Some(s) = &panel.session
         && (!showing
             || !app.layout.prefs.plugin_remote_control
+            || (!matches!(s.exchange, Exchange::Manual)
+                && !pair::direct(app.client.state(), &s.peer))
             || !s.scope.current(voice)
             || peer(voice, &s.scope.role).as_ref() != Some(&s.peer)
             || matches!(s.scope.role, Role::Host) && !panel.target.is_some_and(|t| t.valid())
@@ -262,6 +284,7 @@ pub(super) fn update(app: &mut App, event: Control) -> Task<Message> {
                 peer,
                 input: String::new(),
                 tx: None,
+                exchange: Exchange::Manual,
                 status: Status::Setup,
                 pin: 0,
                 at: None,
@@ -279,8 +302,31 @@ pub(super) fn update(app: &mut App, event: Control) -> Task<Message> {
     let id = panel.generation;
     let send = |s: &Session, p| s.tx.as_ref().is_some_and(|tx| tx.try_send(p).is_ok());
     match event {
-        Control::Edit(value) if value.len() <= 256 => s.input = value,
-        Control::Start if s.status == Status::Setup => {
+        Control::Edit(value)
+            if value.len() <= 256
+                && matches!(s.status, Status::Setup | Status::Incoming | Status::Active) =>
+        {
+            s.input = value
+        }
+        Control::Ask
+            if !host && s.status == Status::Setup && pair::direct(app.client.state(), &s.peer) =>
+        {
+            if let Some(body) = pair::request(s) {
+                s.until = Instant::now() + Duration::from_secs(90);
+                app.client.send_assistance_dm(s.scope.room.clone(), body);
+                return tick(id);
+            }
+            panel.error = true;
+            panel.session = None;
+        }
+        Control::Start | Control::Respond | Control::Connect
+            if matches!(
+                (&event, &s.status),
+                (Control::Start, Status::Setup)
+                    | (Control::Respond, Status::Incoming)
+                    | (Control::Connect, Status::Offer)
+            ) =>
+        {
             let Some(local) = voice.participants.iter().find(|p| p.local) else {
                 panel.session = None;
                 panel.error = true;
@@ -292,11 +338,24 @@ pub(super) fn update(app: &mut App, event: Control) -> Task<Message> {
                 (&s.peer, &local.id)
             };
             let binding = format!("yf1/{}/{streamer}/{viewer}", s.scope.room);
-            let code = if host {
-                wire::invite(s.input.trim()).ok()
-            } else {
-                Some(s.input.trim().to_owned())
+            let manual = matches!(s.exchange, Exchange::Manual);
+            let code = match &s.exchange {
+                Exchange::Manual if host => wire::invite(s.input.trim()).ok(),
+                Exchange::Manual => Some(s.input.trim().to_owned()),
+                Exchange::Ready(_, code) if !host => Some(code.clone()),
+                Exchange::Incoming(_) if host => {
+                    let Some((body, code)) = pair::respond(s) else {
+                        return Task::none();
+                    };
+                    panel.relay = s.input.trim().to_owned();
+                    app.client.send_assistance_dm(s.scope.room.clone(), body);
+                    Some(code)
+                }
+                _ => None,
             };
+            if !manual {
+                s.exchange = Exchange::Paired;
+            }
             let Some(code) = code else {
                 panel.session = None;
                 panel.error = true;
@@ -307,7 +366,7 @@ pub(super) fn update(app: &mut App, event: Control) -> Task<Message> {
             s.until = Instant::now() + Duration::from_secs(120);
             let (tx, rx) = mpsc::channel(16);
             s.tx = Some(tx);
-            let copy = if host {
+            let copy = if host && manual {
                 iced::clipboard::write(code.clone())
             } else {
                 Task::none()
@@ -328,7 +387,15 @@ pub(super) fn update(app: &mut App, event: Control) -> Task<Message> {
                     msg(Control::Received(id, p))
                 }
             });
-            return Task::batch([copy, net, tick(id)]);
+            return Task::batch([
+                copy,
+                net,
+                if manual || host {
+                    tick(id)
+                } else {
+                    Task::none()
+                },
+            ]);
         }
         Control::Tick(n) if n == id => return tick(id),
         Control::End(n) if n == id => {
@@ -429,7 +496,11 @@ async fn quick_assist() {
 
 pub(super) fn bar(app: &App) -> Option<Element<'_, Message>> {
     let panel = &app.call.assist;
-    let stop = button("Stop")
+    let incoming = panel
+        .session
+        .as_ref()
+        .is_some_and(|s| matches!(s.status, Status::Incoming | Status::Offer | Status::Confirm));
+    let stop = button(if incoming { "Decline" } else { "Stop" })
         .on_press(msg(Control::Stop))
         .style(button::danger);
     let mut line = row![].spacing(8).align_y(iced::Alignment::Center);
@@ -447,6 +518,42 @@ pub(super) fn bar(app: &App) -> Option<Element<'_, Message>> {
                 .width(Length::Fill)
         };
         line = match s.status {
+            Status::Asked => line.push(
+                text("Request sent in this DM. Waiting for the streamer…").width(Length::Fill),
+            ),
+            Status::Incoming => {
+                let name = app
+                    .client
+                    .state()
+                    .selected_room()
+                    .map(|r| r.name.as_str())
+                    .unwrap_or("Viewer");
+                line.push(text(format!("{name} requests window control.")))
+                    .push(input("Relay domain"))
+                    .push(
+                        button("Send offer in DM").on_press_maybe(
+                            wire::endpoint(s.input.trim())
+                                .is_ok()
+                                .then(|| msg(Control::Respond)),
+                        ),
+                    )
+            }
+            Status::Offer => {
+                let Exchange::Ready(server, _) = &s.exchange else {
+                    return None;
+                };
+                line.push(
+                    text(format!("Connect to the streamer's relay at {server}?"))
+                        .width(Length::Fill),
+                )
+                .push(button("Connect").on_press(msg(Control::Connect)))
+            }
+            Status::Setup
+                if !host && pair::direct(app.client.state(), &s.peer) && s.input.is_empty() =>
+            {
+                line.push(button("Send request in DM").on_press(msg(Control::Ask)))
+                    .push(input("Or paste a private invite").secure(true))
+            }
             Status::Setup => line
                 .push(
                     input(if host {
@@ -465,13 +572,31 @@ pub(super) fn bar(app: &App) -> Option<Element<'_, Message>> {
                     .on_press(msg(Control::Start)),
                 ),
             Status::Waiting => line.push(
-                text(if host {
+                text(if host && matches!(s.exchange, Exchange::Manual) {
                     "Invite copied. Send privately to the only viewer. Waiting…"
                 } else {
                     "Connecting to relay…"
                 })
                 .width(Length::Fill),
             ),
+            Status::Confirm if matches!(s.exchange, Exchange::Paired) && host => {
+                let name = app
+                    .client
+                    .state()
+                    .selected_room()
+                    .map(|r| r.name.as_str())
+                    .unwrap_or("Viewer");
+                line.push(
+                    text(format!(
+                        "Allow {name} to click and type in the shared window?"
+                    ))
+                    .width(Length::Fill),
+                )
+                .push(button("Allow").on_press(msg(Control::Allow)))
+            }
+            Status::Confirm if matches!(s.exchange, Exchange::Paired) => {
+                line.push(text("Waiting for permission…").width(Length::Fill))
+            }
             Status::Confirm if host => {
                 let voice = &app.client.state().voice;
                 let name = voice

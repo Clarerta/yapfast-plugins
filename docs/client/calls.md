@@ -216,6 +216,22 @@ Stop sharing in Quick Assist itself. The YapFast shortcut, leaving the
 call and disabling the plugin do not end a Windows session. YapFast never
 sends the invitation, a password or a code to Quick Assist.
 
+### Requesting a window in a direct call
+
+Both people keep the same one-to-one call open. The streamer shares one
+application and the other person watches it. Right-click the stream and
+choose **Request control → Send request in DM**. This sends a visible
+message containing the viewer’s temporary public key. The streamer enters
+the relay domain and presses **Send offer in DM**. That sends another
+visible message containing the hostname and public keys. Neither message
+contains the session secret. Both remain in the conversation.
+
+Check the hostname before choosing **Connect**. The streamer must then
+choose **Allow**. Selecting **Decline** closes the prompt locally. The
+other person's request times out. Incoming messages cannot start a
+connection or grant control. Both peers must trust the Discord accounts
+in the call. For group calls use the manual invitation below.
+
 ### One shared window
 
 Experimental, for two Windows YapFast clients in the same Discord call.

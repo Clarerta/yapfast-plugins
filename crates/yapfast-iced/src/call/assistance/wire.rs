@@ -27,7 +27,7 @@ pub(super) fn invite(server: &str) -> Result<String> {
     }
     Ok(s)
 }
-fn endpoint(server: &str) -> Result<String> {
+pub(super) fn endpoint(server: &str) -> Result<String> {
     #[cfg(test)]
     if let Some(port) = server.strip_prefix("test-") {
         return Ok(format!("ws://127.0.0.1:{}/", port.parse::<u16>()?));
