@@ -200,6 +200,24 @@ size is copied one to one.
 
 ## RemoteControl on Windows
 
+Enable **Settings → Plugins → RemoteControl** to see two options.
+
+### Desktop control via Windows Quick Assist
+
+Choose **Desktop control (Windows Quick Assist)** on the Plugins page or
+**Desktop (Windows)** under the stream lock. Confirm the prompt to open
+Microsoft Quick Assist. No relay or YapFast invitation is needed for this
+mode. The helper selects **Help someone** and shares the code privately.
+The person receiving help enters it and approves sharing. The helper
+requests control separately and the owner decides whether to allow it.
+Only connect with someone you trust.
+
+Stop sharing in Quick Assist itself. The YapFast shortcut, leaving the
+call and disabling the plugin do not end a Windows session. YapFast never
+sends the invitation, a password or a code to Quick Assist.
+
+### One shared window
+
 Experimental, for two Windows YapFast clients in the same Discord call.
 Both people enable **Settings → Plugins → RemoteControl**.
 

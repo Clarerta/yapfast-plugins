@@ -67,6 +67,21 @@ impl<'a> Page<'a> {
             prefs.plugin_remote_control,
             Pref::PluginRemoteControl,
         ));
+        #[cfg(windows)]
+        let calls = if prefs.plugin_remote_control {
+            use crate::call::assistance::{Control, msg};
+            calls.push(
+                action(
+                    look.theme,
+                    "Desktop control (Windows Quick Assist)",
+                    Kind::Ghost,
+                    Some(msg(Control::Desktop)),
+                )
+                .small(),
+            )
+        } else {
+            calls
+        };
         form::sections(
             std::iter::once(summary)
                 .chain(chat.view(look))

@@ -3108,6 +3108,8 @@ fn plugins_share_settings_persist_and_reset_by_category() {
     } else {
         "2 of 5 built-in plugins enabled"
     };
+    let desktop = "Desktop control (Windows Quick Assist)";
+    assert!(!shows(&app, desktop));
     assert!(shows(&app, initial));
     for label in [
         "MessageLogger",
@@ -3123,6 +3125,7 @@ fn plugins_share_settings_persist_and_reset_by_category() {
         });
     }
     assert!(shows(&app, toggled));
+    assert_eq!(shows(&app, desktop), cfg!(windows));
     let saved = stored(&folder);
     assert_eq!(saved["message_log"], false);
     assert_eq!(saved["show_hidden_channels"], true);
@@ -3144,6 +3147,7 @@ fn plugins_share_settings_persist_and_reset_by_category() {
     assert!(!shows(&app, "Reset"));
     assert!(shows(&app, initial));
     assert!(!app.layout.prefs.plugin_remote_control);
+    assert!(!shows(&app, desktop));
     assert!(app.layout.prefs.message_log_settings().enabled);
     assert!(!app.layout.prefs.show_hidden_channels);
     assert!(!app.layout.voice.voice_overlay);

@@ -130,6 +130,7 @@ pub enum Packet {
 
 #[derive(Clone)]
 pub enum Control {
+    Desktop,
     Open(Option<String>),
     Edit(String),
     Start,
@@ -147,7 +148,7 @@ impl std::fmt::Debug for Control {
         f.write_str("RemoteControl")
     }
 }
-pub(super) fn msg(c: Control) -> Message {
+pub(crate) fn msg(c: Control) -> Message {
     Message::Call(Event::Assistance(c))
 }
 
@@ -241,6 +242,12 @@ pub(super) fn update(app: &mut App, event: Control) -> Task<Message> {
     }
     if !app.layout.prefs.plugin_remote_control {
         return Task::none();
+    }
+    if matches!(event, Control::Desktop) {
+        // Never carry a window invitation or its approval into Quick Assist.
+        panel.session = None;
+        panel.error = false;
+        return Task::perform(quick_assist(), |_| Message::Nothing);
     }
     if let Control::Open(user) = event {
         let role = user.map_or(Role::Host, Role::Viewer);
@@ -377,6 +384,49 @@ fn tick(n: u64) -> Task<Message> {
     )
 }
 
+/// The OS owns this separate session. No code, peer ID or credentials
+/// are passed to the handler, and no remote packet can start it.
+async fn quick_assist() {
+    use rfd::{AsyncMessageDialog, MessageButtons, MessageDialogResult, MessageLevel};
+    use std::ptr::null;
+    use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+    let choice = AsyncMessageDialog::new()
+        .set_title("Desktop control via Microsoft Quick Assist")
+        .set_description(concat!(
+            "Quick Assist opens separately. The helper chooses Help someone and shares the code privately. ",
+            "The other person must approve screen sharing and then control. Only connect with someone you trust.\n\n",
+            "Stop sharing in Quick Assist. Ending your YapFast call or pressing Ctrl+Shift+X will not end the Windows session.\n\n",
+            "Open Quick Assist?"
+        ))
+        .set_level(MessageLevel::Warning)
+        .set_buttons(MessageButtons::OkCancel)
+        .show().await;
+    if choice != MessageDialogResult::Ok {
+        return;
+    }
+    // SAFETY: fixed, nul-terminated URI. No command-line parameters or user input.
+    let result = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            null(),
+            windows_sys::w!("ms-quick-assist:"),
+            null(),
+            null(),
+            SW_SHOWNORMAL,
+        ) as isize
+    };
+    if result <= 32 {
+        AsyncMessageDialog::new()
+            .set_title("Quick Assist could not open")
+            .set_description(
+                "Press Ctrl+Win+Q or install Microsoft Quick Assist from the Microsoft Store.",
+            )
+            .set_level(MessageLevel::Error)
+            .show()
+            .await;
+    }
+}
+
 pub(super) fn bar(app: &App) -> Option<Element<'_, Message>> {
     let panel = &app.call.assist;
     let stop = button("Stop")
@@ -449,6 +499,14 @@ pub(super) fn bar(app: &App) -> Option<Element<'_, Message>> {
                 )
                 .push(button("Send").on_press(msg(Control::Send))),
         };
+    }
+    if panel.error
+        || panel
+            .session
+            .as_ref()
+            .is_some_and(|s| s.status == Status::Setup)
+    {
+        line = line.push(button("Desktop (Windows)").on_press(msg(Control::Desktop)));
     }
     Some(
         container(line.push(stop))

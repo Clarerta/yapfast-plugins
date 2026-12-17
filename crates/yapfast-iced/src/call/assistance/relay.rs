@@ -64,9 +64,14 @@ async fn handoff(s: TcpStream, rooms: Rooms) -> anyhow::Result<()> {
     .await;
     Ok(())
 }
+#[cfg(not(test))]
 pub async fn run() -> anyhow::Result<()> {
     let server = TcpListener::bind("127.0.0.1:38765").await?;
     println!("YapFast assistance relay on 127.0.0.1:38765. Ctrl+C to stop.");
+    serve(server).await
+}
+
+pub async fn serve(server: TcpListener) -> anyhow::Result<()> {
     let slots = Arc::new(Semaphore::new(32));
     let rooms = Rooms::default();
     loop {

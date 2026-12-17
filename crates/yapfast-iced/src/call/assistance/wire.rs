@@ -28,6 +28,10 @@ pub(super) fn invite(server: &str) -> Result<String> {
     Ok(s)
 }
 fn endpoint(server: &str) -> Result<String> {
+    #[cfg(test)]
+    if let Some(port) = server.strip_prefix("test-") {
+        return Ok(format!("ws://127.0.0.1:{}/", port.parse::<u16>()?));
+    }
     if server == "local" {
         return Ok("ws://127.0.0.1:38765/".into());
     }
@@ -193,12 +197,12 @@ mod tests {
     #[tokio::test]
     async fn two_clients_require_permission_and_disconnect() {
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
-        let relay = tokio::spawn(super::super::relay::run());
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        assert!(!relay.is_finished(), "local test port is occupied");
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let server = format!("test-{}", listener.local_addr().unwrap().port());
+        let relay = tokio::spawn(super::super::relay::serve(listener));
         timeout(Duration::from_secs(8), async {
             for allow in [false, true] {
-                let code = invite("local").unwrap();
+                let code = invite(&server).unwrap();
                 let (host, hr) = tokio::sync::mpsc::channel(8);
                 let (viewer, vr) = tokio::sync::mpsc::channel(8);
                 let (hu, mut he) = iced::futures::channel::mpsc::channel(8);

@@ -455,7 +455,7 @@ catalog! {
     PluginDeafen in PluginVoice: "FakeDeafen",
         "Show a button to appear deafened while still hearing the call.", "FakeDeafen does not mute your microphone. Turning this plugin off also turns off the active mode.", "fake deafen";
     PluginRemoteControl in PluginVoice: "RemoteControl",
-        "Offer or request remote assistance during a screen share on Windows.", "Only share with someone you trust. Enabling this switch does not grant access.", "remote assistance desktop";
+        "Control one shared window in YapFast or open Windows Quick Assist for the desktop.", "Only share with someone you trust. End desktop sessions in Quick Assist even after leaving the call.", "remote assistance desktop quick assist";
     PluginSoundboard in PluginVoice: "Soundboard",
         "Play sounds through your microphone when native playback is unavailable.", "People in the call can hear these sounds. Native Discord soundboard playback works with this plugin off.", "microphone sounds";
     PluginOverlay in PluginVoice: "Voice Overlay",

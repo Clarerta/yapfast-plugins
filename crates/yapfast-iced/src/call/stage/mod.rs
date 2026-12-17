@@ -1166,9 +1166,9 @@ fn stage_tile(
     {
         use super::assistance::{Control, msg};
         let title = if stop.is_some() {
-            "Request control"
+            "Request control or open Windows Quick Assist"
         } else {
-            "Invite to control (share one app with one viewer)"
+            "Share one window or open Windows Quick Assist"
         };
         tile = tile.top_right(tile::glass_button(
             app.look(),
