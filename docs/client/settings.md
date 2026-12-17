@@ -245,6 +245,8 @@ place leads to the page and no further.
   search, card resets and enabled count use the same preferences as the
   original pages. Disabling FakeDeafen clears it in the current call.
   Native Discord soundboard playback remains available.
+  On Windows, [RemoteControl](calls.md#remotecontrol-on-windows) is off by default.
+  Both people must enable it. No permission persists between sessions.
 - Notifications: desktop notifications, what they show of a message and,
   on Windows, the taskbar's flash.
 - Sounds (`pages/sounds.rs`) has a dropdown for Discord or Discord Winter (which

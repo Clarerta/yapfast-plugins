@@ -197,3 +197,43 @@ in view, in the corner or popped out, at the size it shows in the window's pixel
 the zoom), as a message's video and the camera's preview in Settings
 are; `Video` lays a frame out in those pixels, so one made at its tile's
 size is copied one to one.
+
+## RemoteControl on Windows
+
+Experimental, for two Windows YapFast clients in the same Discord call.
+Both people enable **Settings → Plugins → RemoteControl**.
+
+A separate relay pairs the clients. Build it with
+`cargo build --locked --profile fast -p yapfast-iced --example assist_relay`.
+Run `fast/examples/assist_relay.exe` under the Cargo target directory.
+It listens on loopback only, port 38765. Use `local` for two clients on the
+relay PC. For remote use the server operator must provide a WSS endpoint
+forwarded to this loopback service. The relay uses no Discord credentials.
+It is a prototype with limited connection slots and no account-based
+admission control. Restrict access to trusted testers. Stop it with Ctrl+C.
+
+1. Share one application window and have one trusted viewer watch it.
+   Use a disposable document with no personal information.
+2. On your stream tile, press the lock. Enter just the relay hostname
+   (no scheme or path) and choose **Copy invite**. Send it privately to
+   the viewer. Anyone holding this invitation has the pairing secret.
+   Clear it from clipboard history after use. The relay waits up to 90 seconds.
+3. The viewer opens the stream, presses the lock, pastes the invitation
+   and chooses **Request control**. They read the six digits aloud.
+4. Only press **Allow** if you recognise the viewer, the digits match
+   and you want to grant access. Otherwise use **Stop**. The code checks
+   the shared session. It does not authenticate a Discord account by itself.
+5. Keep the shared window in the foreground. The viewer can left-click
+   on the enlarged stream and send short printable text to the focused
+   control. Some apps ignore Windows messages. Other windows, the entire
+   desktop, shortcuts and dragging are unsupported.
+6. Press **Stop** or hold **Ctrl+Shift+X** to end control. Changing the
+   audience, leaving the stage, switching the shared source, ending the
+   stream or disconnecting also ends control. Re-share the app to change
+   the source. Sessions last at most 15 minutes.
+
+The stream keeps its existing media path. Control packets use separate
+direction counters with ChaCha20-Poly1305. The invitation secret and
+fresh challenges bind the session to the call and both participant IDs.
+The relay sees a pairing hash, traffic timing and lengths. It cannot verify
+who holds an invitation. Never send the invitation in a public channel.

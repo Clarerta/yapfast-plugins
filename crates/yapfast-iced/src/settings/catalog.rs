@@ -454,6 +454,8 @@ catalog! {
         "Show locked channels in the sidebar. Channel permissions still apply.", "", "hidden channels";
     PluginDeafen in PluginVoice: "FakeDeafen",
         "Show a button to appear deafened while still hearing the call.", "FakeDeafen does not mute your microphone. Turning this plugin off also turns off the active mode.", "fake deafen";
+    PluginRemoteControl in PluginVoice: "RemoteControl",
+        "Offer or request remote assistance during a screen share on Windows.", "Only share with someone you trust. Enabling this switch does not grant access.", "remote assistance desktop";
     PluginSoundboard in PluginVoice: "Soundboard",
         "Play sounds through your microphone when native playback is unavailable.", "People in the call can hear these sounds. Native Discord soundboard playback works with this plugin off.", "microphone sounds";
     PluginOverlay in PluginVoice: "Voice Overlay",
@@ -885,6 +887,9 @@ pub fn restore(key: Key, layout: &Layout, state: &AppState) -> Vec<Event> {
         Key::MultipleWindows => back_off(prefs.multiple_windows, Pref::MultipleWindows),
         Key::DeveloperMode => back_off(layout.developer_mode, Pref::DeveloperMode),
         Key::PluginDeafen => back_on(prefs.plugin_fake_deafen, Pref::PluginDeafen),
+        Key::PluginRemoteControl => {
+            back_off(prefs.plugin_remote_control, Pref::PluginRemoteControl)
+        }
         Key::PluginSoundboard => back_on(prefs.plugin_soundboard, Pref::PluginSoundboard),
         Key::PluginOverlay if voice.voice_overlay => call(Voice::VoiceOverlay(false)),
         Key::PluginHidden | Key::HiddenChannels => {

@@ -3098,11 +3098,23 @@ fn themes_settings_are_found_and_reset_like_the_others() {
 fn plugins_share_settings_persist_and_reset_by_category() {
     let (mut app, folder) = preview();
     open(&mut app, Section::Plugins);
-    assert!(shows(&app, "3 of 5 built-in plugins enabled"));
+    let initial = if cfg!(windows) {
+        "3 of 6 built-in plugins enabled"
+    } else {
+        "3 of 5 built-in plugins enabled"
+    };
+    let toggled = if cfg!(windows) {
+        "3 of 6 built-in plugins enabled"
+    } else {
+        "2 of 5 built-in plugins enabled"
+    };
+    assert!(shows(&app, initial));
     for label in [
         "MessageLogger",
         "ShowHiddenChannels",
         "FakeDeafen",
+        #[cfg(windows)]
+        "RemoteControl",
         "Soundboard",
         "Voice Overlay",
     ] {
@@ -3110,16 +3122,18 @@ fn plugins_share_settings_persist_and_reset_by_category() {
             ui.click(label).expect("plugin switch");
         });
     }
-    assert!(shows(&app, "2 of 5 built-in plugins enabled"));
+    assert!(shows(&app, toggled));
     let saved = stored(&folder);
     assert_eq!(saved["message_log"], false);
     assert_eq!(saved["show_hidden_channels"], true);
+    #[cfg(windows)]
+    assert_eq!(saved["plugin_remote_control"], true);
     assert_eq!(saved["plugin_fake_deafen"], false);
     assert_eq!(saved["plugin_soundboard"], false);
     assert_eq!(saved["voice_overlay"], true);
     let mut app = start(&folder, true);
     open(&mut app, Section::Plugins);
-    assert!(shows(&app, "2 of 5 built-in plugins enabled"));
+    assert!(shows(&app, toggled));
     for _ in 0..2 {
         interact(&mut app, |ui| {
             let at = super::last(ui, "Reset");
@@ -3128,7 +3142,8 @@ fn plugins_share_settings_persist_and_reset_by_category() {
         });
     }
     assert!(!shows(&app, "Reset"));
-    assert!(shows(&app, "3 of 5 built-in plugins enabled"));
+    assert!(shows(&app, initial));
+    assert!(!app.layout.prefs.plugin_remote_control);
     assert!(app.layout.prefs.message_log_settings().enabled);
     assert!(!app.layout.prefs.show_hidden_channels);
     assert!(!app.layout.voice.voice_overlay);

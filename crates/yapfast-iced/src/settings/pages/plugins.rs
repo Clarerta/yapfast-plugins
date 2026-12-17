@@ -17,7 +17,15 @@ impl<'a> Page<'a> {
         let deafen = prefs.plugin_fake_deafen.unwrap_or(true);
         let soundboard = prefs.plugin_soundboard.unwrap_or(true);
         let overlay = self.cx.layout.voice.voice_overlay;
-        let plugins = [log, hidden, deafen, soundboard, overlay];
+        let plugins = [
+            log,
+            hidden,
+            deafen,
+            soundboard,
+            overlay,
+            #[cfg(windows)]
+            prefs.plugin_remote_control,
+        ];
         let count = plugins.iter().filter(|&&on| on).count();
         let summary = form::note(
             look.theme,
@@ -53,6 +61,12 @@ impl<'a> Page<'a> {
                 )
                 .view(look),
             );
+        #[cfg(windows)]
+        let calls = calls.push(self.flip(
+            Key::PluginRemoteControl,
+            prefs.plugin_remote_control,
+            Pref::PluginRemoteControl,
+        ));
         form::sections(
             std::iter::once(summary)
                 .chain(chat.view(look))

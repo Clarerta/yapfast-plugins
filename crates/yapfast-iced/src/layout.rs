@@ -347,6 +347,7 @@ pub struct Prefs {
     /// marked on Discord, idle shown while away.
     pub show_hidden_channels: bool,
     /// Existing installs keep the call controls and soundboard behaviour.
+    pub plugin_remote_control: bool,
     pub plugin_fake_deafen: Option<bool>,
     pub plugin_soundboard: Option<bool>,
     pub sync_discord_reads: Option<bool>,
