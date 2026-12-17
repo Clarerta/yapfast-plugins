@@ -509,11 +509,6 @@ pub(in crate::call) fn share_event(app: &mut App, event: ShareEvent) -> Task<Mes
                 return Task::none();
             };
             let picked = share.pick.and_then(|at| share.sources.get(at)).cloned();
-            #[cfg(windows)]
-            app.call.assist.select(match &picked {
-                Some(Source::Window(id)) if !share.switching => Some(*id),
-                _ => None,
-            });
             let command = if share.switching {
                 picked.map(|source| {
                     yapfast_core::stream_worker::pick(source);

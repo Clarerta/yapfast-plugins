@@ -18,8 +18,6 @@
 //! The tiles are the kit's [`crate::tile`]; a frame is drawn by
 //! [`crate::video`].
 
-#[cfg(windows)]
-pub(crate) mod assistance;
 pub mod corner;
 pub mod details;
 pub mod dm;
@@ -55,8 +53,6 @@ use crate::app::{App, Message};
 /// scroll, what's open, the corner picture, the ring.
 #[derive(Default)]
 pub struct Call {
-    #[cfg(windows)]
-    assist: assistance::Panel,
     pub focus: Option<Focus>,
     /// The large stream's zoom, from the wheel and drags over it.
     pub stream_zoom: crate::media_zoom::StreamZoom,
@@ -172,8 +168,6 @@ pub enum Popup {
 /// What's done to the call, or in it.
 #[derive(Clone, Debug)]
 pub enum Event {
-    #[cfg(windows)]
-    Assistance(assistance::Control),
     /// A voice channel's Join, or a DM's call joined.
     Join(String),
     Leave,
@@ -302,16 +296,7 @@ pub fn members_hidden(app: &App) -> bool {
 
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
     let voice = &app.client.state().voice;
-    #[cfg(windows)]
-    if matches!(
-        event,
-        Event::Leave | Event::StopSharing | Event::StopWatching(_) | Event::Join(_)
-    ) {
-        app.call.assist.select(None);
-    }
     let action = match event {
-        #[cfg(windows)]
-        Event::Assistance(c) => return assistance::update(app, c),
         Event::Join(room) => Action::RequestJoinVoice(room),
         Event::Leave => {
             app.call.region_picker = None;

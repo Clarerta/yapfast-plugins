@@ -424,38 +424,6 @@ fn stream_frame<'a>(
     if !large {
         return frame(app, key, corners);
     }
-    #[cfg(windows)]
-    if let Some(user) = key.strip_prefix("stream:")
-        && app.call.assist.viewer(user)
-    {
-        use super::assistance::{Control, msg};
-        let (_, (w, h)) = app.video.frame(key)?;
-        let user = user.to_owned();
-        return Some(
-            iced::widget::responsive(move |size| {
-                let scale = (size.width / w as f32).min(size.height / h as f32);
-                let width = w as f32 * scale;
-                let height = h as f32 * scale;
-                let x = (size.width - width) / 2.0;
-                let y = (size.height - height) / 2.0;
-                let video = Video::new(&app.video, stream_key(&user), Color::BLACK)
-                    .scale(app.device_scale());
-                mouse_area(video)
-                    .on_move(move |p| {
-                        let a = (p.x - x) / width;
-                        let b = (p.y - y) / height;
-                        msg(Control::At(
-                            ((0.0..1.0).contains(&a) && (0.0..1.0).contains(&b))
-                                .then_some(((a * 65535.0) as u16, (b * 65535.0) as u16)),
-                        ))
-                    })
-                    .on_exit(msg(Control::At(None)))
-                    .on_press(msg(Control::Click))
-                    .into()
-            })
-            .into(),
-        );
-    }
     let zoom = app.call.stream_zoom;
     let frame = zoomed_frame(app, key, corners, zoom)?;
     Some(zoom.view(
@@ -897,10 +865,6 @@ fn stage_at(app: &App, size: Size) -> Element<'_, Message> {
             .on_scroll(|viewport| Message::Call(Event::Scrolled(viewport.absolute_offset().y)))
             .into()
     };
-    #[cfg(windows)]
-    if let Some(bar) = super::assistance::bar(app) {
-        return stack![panel, bar].into();
-    }
     panel
 }
 
@@ -1158,25 +1122,6 @@ fn stage_tile(
     }
     // The stream's stop shows on the large tile, and on another while
     // the pointer is on it.
-    #[cfg(windows)]
-    if (large || pointed)
-        && app.layout.prefs.plugin_remote_control
-        && app.call.assist.available()
-        && (stop.is_some() || matches!(slot, Slot::OwnScreen))
-    {
-        use super::assistance::{Control, msg};
-        let title = if stop.is_some() {
-            "Request control or open Windows Quick Assist"
-        } else {
-            "Share one window or open Windows Quick Assist"
-        };
-        tile = tile.top_right(tile::glass_button(
-            app.look(),
-            Icon::Lock,
-            title,
-            msg(Control::Open(stop.clone())),
-        ));
-    }
     if let Some(user) = stop
         && (pointed || large)
     {

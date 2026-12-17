@@ -17,15 +17,7 @@ impl<'a> Page<'a> {
         let deafen = prefs.plugin_fake_deafen.unwrap_or(true);
         let soundboard = prefs.plugin_soundboard.unwrap_or(true);
         let overlay = self.cx.layout.voice.voice_overlay;
-        let plugins = [
-            log,
-            hidden,
-            deafen,
-            soundboard,
-            overlay,
-            #[cfg(windows)]
-            prefs.plugin_remote_control,
-        ];
+        let plugins = [log, hidden, deafen, soundboard, overlay];
         let count = plugins.iter().filter(|&&on| on).count();
         let summary = form::note(
             look.theme,
@@ -61,27 +53,6 @@ impl<'a> Page<'a> {
                 )
                 .view(look),
             );
-        #[cfg(windows)]
-        let calls = calls.push(self.flip(
-            Key::PluginRemoteControl,
-            prefs.plugin_remote_control,
-            Pref::PluginRemoteControl,
-        ));
-        #[cfg(windows)]
-        let calls = if prefs.plugin_remote_control {
-            use crate::call::assistance::{Control, msg};
-            calls.push(
-                action(
-                    look.theme,
-                    "Desktop control (Windows Quick Assist)",
-                    Kind::Ghost,
-                    Some(msg(Control::Desktop)),
-                )
-                .small(),
-            )
-        } else {
-            calls
-        };
         form::sections(
             std::iter::once(summary)
                 .chain(chat.view(look))

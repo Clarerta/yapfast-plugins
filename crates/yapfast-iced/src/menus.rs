@@ -311,8 +311,6 @@ pub enum MenuAct {
     /// A call tile popped out into a window of its own, the tile by its
     /// row's `key` (`call::popout::key`).
     PopOut,
-    #[cfg(windows)]
-    RequestControl,
 }
 
 #[derive(Clone)]
@@ -1096,14 +1094,6 @@ fn carry_out(app: &mut App, row: &MenuRow, ticked: Option<bool>, stays: bool) ->
             }
             focus
         }
-        #[cfg(windows)]
-        MenuAct::RequestControl => {
-            use crate::call::{Event, assistance::Control};
-            Task::batch([
-                focus,
-                crate::call::update(app, Event::Assistance(Control::Open(Some(row.key.clone())))),
-            ])
-        }
         MenuAct::PopOut => match crate::call::popout::tile_of_key(&row.key) {
             Some(tile) => Task::batch([
                 focus,
@@ -1269,8 +1259,6 @@ pub fn act(
                 ),
             ])
         }
-        #[cfg(windows)]
-        MenuAct::RequestControl => focus,
         // A menu's own, which `carry_out` hands to `sub_act`.
         MenuAct::SearchSort
         | MenuAct::GoServer

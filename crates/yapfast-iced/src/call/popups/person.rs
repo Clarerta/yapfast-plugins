@@ -158,24 +158,6 @@ pub(in crate::call) fn open_voice_menu(
                 rows.last()
                     .is_some_and(|row| row.act == MenuAct::Person(MenuChoice::CopyId)),
             );
-        #[cfg(windows)]
-        if let crate::call::Focus::Stream(id) = &tile
-            && app.layout.prefs.plugin_remote_control
-            && app.call.assist.available()
-            && voice
-                .watching
-                .iter()
-                .any(|w| &w.user == id && !w.opening && w.frames.is_some())
-        {
-            rows.insert(
-                at,
-                MenuRow {
-                    icon: Some(crate::pictures::Icon::Lock),
-                    key: id.clone(),
-                    ..MenuRow::plain(MenuAct::RequestControl, "Request control")
-                },
-            );
-        }
         let label = crate::call::popout::pop_out_label(app, &tile);
         rows.insert(
             at,

@@ -474,8 +474,6 @@ impl App {
         if let Some(top) = top {
             self.focus_backstop(top);
         }
-        #[cfg(windows)]
-        crate::call::assistance::follow(self);
         self.follow_popups();
         let layers_after: Vec<_> = self.layers().collect();
         let menu_before = layers_before.contains(&layers::Layer::Menu);

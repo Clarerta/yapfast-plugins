@@ -96,7 +96,6 @@ pub enum Pref {
     MultipleWindows(bool),
     LogLevel(yapfast_core::logging::LogLevel),
     DeveloperMode(bool),
-    PluginRemoteControl(bool),
     PluginDeafen(bool),
     PluginSoundboard(bool),
     ShowHiddenChannels(bool),
@@ -441,10 +440,6 @@ impl Settings {
             Pref::DeveloperMode(on) => {
                 cx.layout.developer_mode = on;
                 cx.keep("developer_mode", on);
-            }
-            Pref::PluginRemoteControl(on) => {
-                prefs.plugin_remote_control = on;
-                cx.keep("plugin_remote_control", on);
             }
             Pref::PluginDeafen(on) => {
                 prefs.plugin_fake_deafen = Some(on);

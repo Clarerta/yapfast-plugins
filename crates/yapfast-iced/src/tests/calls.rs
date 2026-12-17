@@ -1955,24 +1955,7 @@ fn a_stream_popped_out_takes_its_frames_and_zooms_on_its_own() {
         ),
     );
     assert!(shows(&app, "Pop Out Stream"));
-    assert!(!shows(&app, "Request control"));
     let _ = crate::call::update(&mut app, Event::Close);
-    #[cfg(windows)]
-    {
-        app.layout.prefs.plugin_remote_control = true;
-        let room = app.client.state().voice.room.clone().unwrap();
-        let _ = crate::call::update(
-            &mut app,
-            Event::TileMenu(
-                room,
-                "preview-ana".into(),
-                stream.clone(),
-                Point::new(400.0, 300.0),
-            ),
-        );
-        assert!(shows(&app, "Request control"));
-        let _ = crate::call::update(&mut app, Event::Close);
-    }
     let _ = crate::call::update(&mut app, Event::PopOut(stream.clone()));
     let id = app.call.popouts[0].id;
     assert_eq!(crate::call::popout::title(&app, id), "Ana's Stream");
