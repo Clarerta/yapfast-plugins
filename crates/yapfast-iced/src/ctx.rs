@@ -36,6 +36,7 @@ pub struct Ctx<'a> {
     pub pace: crate::themes::Pace,
     /// The account's card, as the rail's foot shows it.
     pub account: &'a Account,
+    pub cat: Option<&'a crate::cat::Show>,
     /// Which build this is.
     pub build: &'a Build,
     /// The window's video sources, and its pixels to the display's.

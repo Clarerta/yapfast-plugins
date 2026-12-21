@@ -1217,6 +1217,14 @@ impl<'a> crate::ctx::Ctx<'a> {
     /// centred over its edge, as Discord draws it), playing while `play`,
     /// and a presence dot ringed in `ring` at `dot`.
     pub fn face(self, face: Face<'_>) -> Element<'a, Message> {
+        self.face_with_cat(None, face)
+    }
+
+    pub(crate) fn face_with_cat(
+        self,
+        cat: Option<&'a crate::cat::Show>,
+        face: Face<'_>,
+    ) -> Element<'a, Message> {
         let Face {
             url,
             name,
@@ -1379,7 +1387,10 @@ impl<'a> crate::ctx::Ctx<'a> {
         {
             layers = layers.push(art);
         }
-        layers = layers.push(avatar);
+        layers = layers.push(match cat {
+            Some(show) => Element::new(crate::cat::Spin(show, size)),
+            None => avatar,
+        });
         let square = Size::new(size, size);
         let decorations = content.is_none_or(|content| {
             content.avatars.decorations != yapfast_core::themes::content::Shown::Hide

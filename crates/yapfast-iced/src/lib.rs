@@ -31,6 +31,7 @@ mod account;
 mod accounts;
 mod active_now;
 mod animated;
+mod cat;
 mod app;
 mod arrange;
 mod away;

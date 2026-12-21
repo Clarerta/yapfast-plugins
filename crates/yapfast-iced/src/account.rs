@@ -226,6 +226,7 @@ pub fn account(state: &AppState) -> Account {
 /// What's done on the card.
 #[derive(Clone, Debug)]
 pub enum Event {
+    CatDone(std::time::Instant),
     Point(bool),
     Mute,
     Deafen,
@@ -235,6 +236,10 @@ pub enum Event {
 
 pub fn update(app: &mut App, event: Event) -> iced::Task<Message> {
     match event {
+        Event::CatDone(start) => {
+            app.cat.finish(start);
+            return iced::Task::none();
+        }
         Event::Point(pointed) => {
             app.account_pointed = pointed;
             return app.ask();
@@ -280,7 +285,8 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
     let decoration = state
         .cosmetics
         .decoration(state.account_decoration.as_deref());
-    let face = ctx.face(
+    let face = ctx.face_with_cat(
+        ctx.cat,
         Face::new(account.avatar.as_deref(), &account.name, AVATAR)
             .decoration(decoration, pointed)
             .dot(
@@ -548,7 +554,13 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         }
         area.into()
     };
-    let face_width = if hide_avatar { 14.0 } else { 50.0 };
+    let face_width = if hide_avatar {
+        14.0
+    } else if ctx.cat.is_some() {
+        86.0
+    } else {
+        50.0
+    };
     let card = row![
         container(face)
             .width(face_width)

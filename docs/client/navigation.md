@@ -215,6 +215,11 @@ server's name has Discord's green badge before it
 Community badge, and another at Boost level 1 to 3 has the level, its
 number in a scallop, before the name.
 
+Five presses of Home within two seconds play a silent seven-second cat
+animation next to the current account's avatar. The picture or initial
+turns with the tongue while the presence dot and call controls stay put.
+Only the account card uses the cutout. The window drops it when playback ends.
+
 The account's card (`account.rs`) spans the foot of both: the avatar with
 its decoration and presence, in a green ring while the microphone carries
 voice in a call (without a Discord presence, in the preview or a Matrix

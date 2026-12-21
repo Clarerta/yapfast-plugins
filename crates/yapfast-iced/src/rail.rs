@@ -867,6 +867,7 @@ fn scrolled(offset: f32, height: f32) -> Message {
 
 /// What's done on the rail.
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
+    let mut animation = Task::none();
     match event {
         Event::Scrolled(viewport) => {
             app.rail.scroll = viewport;
@@ -908,6 +909,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             return app.sync();
         }
         Event::Home => {
+            animation = crate::cat::home(app);
             // Server Discovery stands in the direct messages without being
             // Home, so Home leaves it for the friends list.
             let state = app.client.state();
@@ -958,7 +960,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         Event::MarkRead(id) => app.client.dispatch(Action::MarkRead(id)),
         Event::ReadAll => app.client.dispatch(Action::MarkAllRead),
     }
-    app.sync()
+    Task::batch([app.sync(), animation])
 }
 
 impl<'a> View<'a> {

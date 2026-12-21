@@ -37,6 +37,11 @@ impl App {
                 self.themes.unfocused(&self.theme.id),
             ),
             account: &self.account,
+            cat: self
+                .cat
+                .show
+                .as_ref()
+                .filter(|show| show.matches(&self.account)),
             build: &self.build,
             video: &self.video,
             scale: self.device_scale(),
