@@ -88,6 +88,14 @@ pub struct VideoFrame {
     pub keyframe: bool,
     /// How to turn it upright, as the sender last said.
     pub orientation: Orientation,
+    decoded: Arc<AtomicBool>,
+}
+
+impl VideoFrame {
+    /// Let the connection know a picture reached the camera tile.
+    pub fn decoded(&self) {
+        self.decoded.store(true, Ordering::Relaxed);
+    }
 }
 
 /// This account's camera, sending.
@@ -204,6 +212,8 @@ struct Incoming {
     reorder: rtp::Reorder,
     assembler: Option<Assembler>,
     asked: Instant,
+    recovery: Option<rtp::VideoRecovery>,
+    decoded: Arc<AtomicBool>,
     /// The orientation the sender last gave, which holds until it gives
     /// another: libwebrtc leaves it out of upright frames' packets.
     orientation: Orientation,
@@ -246,8 +256,9 @@ impl Receiving {
         else {
             return false;
         };
-        self.incoming.retain(|_, incoming| incoming.user != user);
+
         let Some(video) = data["video_ssrc"].as_u64().filter(|&ssrc| ssrc != 0) else {
+            self.incoming.retain(|_, incoming| incoming.user != user);
             return false;
         };
         let video = video as u32;
@@ -260,6 +271,13 @@ impl Receiving {
         let rtx = stream
             .and_then(|stream| stream["rtx_ssrc"].as_u64())
             .map_or(video.wrapping_add(1), |ssrc| ssrc as u32);
+        if let Some(current) = self.incoming.get_mut(&video)
+            && current.user == user
+        {
+            current.rtx = Some(rtx);
+            return true;
+        }
+        self.incoming.retain(|_, incoming| incoming.user != user);
         self.incoming.insert(
             video,
             Incoming {
@@ -267,6 +285,8 @@ impl Receiving {
                 rtx: Some(rtx),
                 reorder: rtp::Reorder::default(),
                 assembler: None,
+                recovery: None,
+                decoded: Arc::default(),
                 asked: Instant::now() - KEYFRAME_REQUESTS,
                 orientation: Orientation::default(),
             },
@@ -280,11 +300,7 @@ impl Receiving {
         self.wants = wants;
     }
 
-    /// Asks the server for the cameras wanted, at their quality, and none
-    /// of the others (op 15). Everything else, everyone's sound above all,
-    /// is wanted in full: `any` covers every stream left unnamed, and 0
-    /// stops one.
-    pub async fn ask(&mut self, connection: &mut Connection) -> Result<()> {
+    fn subscriptions(&mut self) -> Value {
         let mut asked = Map::new();
         let mut pixels = Map::new();
         asked.insert("any".into(), json!(100));
@@ -293,12 +309,25 @@ impl Receiving {
             asked.insert(ssrc.to_string(), json!(quality));
             if quality > 0 {
                 pixels.insert(ssrc.to_string(), json!(shown));
-                // The decoder starts from a keyframe.
+                incoming
+                    .recovery
+                    .get_or_insert_with(|| rtp::VideoRecovery::new(std::time::Instant::now()));
+            } else if incoming.recovery.take().is_some() {
                 incoming.assembler = None;
+                incoming.reorder = rtp::Reorder::default();
+                incoming.decoded = Arc::default();
             }
         }
         asked.insert("pixelCounts".into(), Value::Object(pixels));
-        send_json(&mut connection.ws, 15, Value::Object(asked)).await
+        Value::Object(asked)
+    }
+
+    /// Asks the server for the cameras wanted, at their quality, and none
+    /// of the others (op 15). Everything else, everyone's sound above all,
+    /// is wanted in full: `any` covers every stream left unnamed, and 0
+    /// stops one.
+    pub async fn ask(&mut self, connection: &mut Connection) -> Result<()> {
+        send_json(&mut connection.ws, 15, self.subscriptions()).await
     }
 
     /// Takes a received video packet, if it's a camera's.
@@ -324,6 +353,18 @@ impl Receiving {
         let Some(incoming) = self.incoming.get_mut(&held.ssrc) else {
             return Ok(true);
         };
+        if incoming.recovery.is_none() {
+            return Ok(true);
+        }
+        let now = std::time::Instant::now();
+        if packet.ssrc != held.ssrc {
+            if !incoming.reorder.missing_video(held.sequence) {
+                return Ok(true);
+            }
+        } else if incoming.reorder.restart_video(held.sequence, now) {
+            incoming.assembler = None;
+            incoming.recovery = Some(rtp::VideoRecovery::new(now));
+        }
         let Some(codec) = Codec::from_payload_type(held.packet().payload_type)
             .or(connection.codec)
             .or_else(|| incoming.assembler.as_ref().map(Assembler::codec))
@@ -337,7 +378,7 @@ impl Receiving {
         {
             incoming.assembler = Some(Assembler::new(codec));
         }
-        incoming.reorder.insert(held, std::time::Instant::now());
+        incoming.reorder.insert(held, now);
         Ok(true)
     }
 
@@ -345,50 +386,63 @@ impl Receiving {
     /// again for what's missing.
     pub async fn repair(&mut self, connection: &mut Connection) -> Result<()> {
         let now = std::time::Instant::now();
+        let mut refresh = false;
         for (&ssrc, incoming) in &mut self.incoming {
-            let Some(assembler) = incoming.assembler.as_mut() else {
+            let Some(recovery) = incoming.recovery.as_mut() else {
                 continue;
             };
-            let codec = assembler.codec();
-            let mut lost = false;
-            let (ready, _) = incoming.reorder.ready(now);
-            for held in ready {
-                // It rides on a frame's last packet, so it's known by the
-                // time the frame is whole.
-                if let Some(orientation) = held.orientation {
-                    incoming.orientation = orientation;
+            if incoming.decoded.swap(false, Ordering::Relaxed) {
+                recovery.picture(now);
+            }
+            refresh |= recovery.refresh(now);
+            let mut needs_keyframe = recovery.request(now);
+            if let Some(assembler) = incoming.assembler.as_mut() {
+                let codec = assembler.codec();
+                let (ready, _) = incoming.reorder.ready(now);
+                for held in ready {
+                    // It rides on a frame's last packet, so it's known by the
+                    // time the frame is whole.
+                    if let Some(orientation) = held.orientation {
+                        incoming.orientation = orientation;
+                    }
+                    let pushed = assembler.push(&held.packet());
+                    needs_keyframe |= pushed.lost;
+                    let Some(frame) = pushed.frame else { continue };
+                    let Some(data) = connection.dave.decrypt(incoming.user, frame.data) else {
+                        assembler.wait_for_keyframe();
+                        needs_keyframe = true;
+                        continue;
+                    };
+                    let frame = VideoFrame {
+                        user: incoming.user,
+                        codec,
+                        data,
+                        keyframe: frame.keyframe,
+                        orientation: incoming.orientation,
+                        decoded: incoming.decoded.clone(),
+                    };
+                    if let Err(channel::TrySendError::Full(_)) = self.frames.try_send(frame) {
+                        // Decoding is behind; what follows needs this frame.
+                        assembler.wait_for_keyframe();
+                        needs_keyframe = true;
+                    }
                 }
-                let pushed = assembler.push(&held.packet());
-                lost |= pushed.lost;
-                let Some(frame) = pushed.frame else { continue };
-                let Some(data) = connection.dave.decrypt(incoming.user, frame.data) else {
-                    continue;
-                };
-                let frame = VideoFrame {
-                    user: incoming.user,
-                    codec,
-                    data,
-                    keyframe: frame.keyframe,
-                    orientation: incoming.orientation,
-                };
-                if let Err(channel::TrySendError::Full(_)) = self.frames.try_send(frame) {
-                    // Decoding is behind; what follows needs this frame.
-                    assembler.wait_for_keyframe();
-                    lost = true;
+                let missing = incoming.reorder.to_ask(now);
+                if !missing.is_empty() {
+                    let mut request = rtp::nack(connection.ssrc, ssrc, &missing);
+                    connection.transport.seal(&mut request, rtp::RTCP_CLEAR)?;
+                    connection.udp.send(&request).await?;
                 }
             }
-            let missing = incoming.reorder.to_ask(now);
-            if !missing.is_empty() {
-                let mut request = rtp::nack(connection.ssrc, ssrc, &missing);
-                connection.transport.seal(&mut request, rtp::RTCP_CLEAR)?;
-                connection.udp.send(&request).await?;
-            }
-            if lost && incoming.asked.elapsed() >= KEYFRAME_REQUESTS {
+            if needs_keyframe && incoming.asked.elapsed() >= KEYFRAME_REQUESTS {
                 incoming.asked = Instant::now();
                 let mut request = rtp::picture_loss(connection.ssrc, ssrc);
                 connection.transport.seal(&mut request, rtp::RTCP_CLEAR)?;
                 connection.udp.send(&request).await?;
             }
+        }
+        if refresh {
+            self.ask(connection).await?;
         }
         Ok(())
     }
@@ -397,6 +451,32 @@ impl Receiving {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rejoining_an_active_camera_rearms_recovery_but_resizing_keeps_frames() {
+        let (frames, _) = channel::sync_channel(1);
+        let mut cameras = Receiving::new(frames);
+        let camera = json!({"user_id": "7", "video_ssrc": 101});
+        cameras.want(HashMap::from([(7, (90, 400))]));
+        cameras.learn(12, &camera);
+        assert_eq!(cameras.subscriptions()["101"], 90);
+        let active = cameras.incoming.get_mut(&101).unwrap();
+        assert!(active.recovery.is_some());
+        active.assembler = Some(Assembler::new(Codec::Vp8));
+        cameras.learn(12, &camera);
+        cameras.want(HashMap::from([(7, (100, 800))]));
+        cameras.subscriptions();
+        assert!(cameras.incoming[&101].assembler.is_some());
+        cameras.want(HashMap::new());
+        cameras.subscriptions();
+        assert!(cameras.incoming[&101].recovery.is_none());
+        assert!(cameras.incoming[&101].assembler.is_none());
+        cameras.want(HashMap::from([(7, (90, 400))]));
+        cameras.reset();
+        cameras.learn(12, &camera);
+        cameras.subscriptions();
+        assert!(cameras.incoming[&101].recovery.is_some());
+    }
 
     #[test]
     fn learns_cameras_from_op_12_and_forgets_stopped_ones() {

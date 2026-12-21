@@ -1435,7 +1435,10 @@ mod tests {
         std::fs::write(&earlier, br#"{"login":"","messages":[]}"#).unwrap();
         unsealed(
             std::iter::empty(),
-            [&messages_directory().unwrap(), &directory.join("none")],
+            [
+                messages_directory().unwrap().as_path(),
+                directory.join("none").as_path(),
+            ],
         );
         assert!(!earlier.exists() && channel_file("40").unwrap().exists());
 

@@ -410,7 +410,14 @@ policed path sends the streamer its estimate as a REMB: down to 85% of what
 the viewer received when more than 10% is lost or the one-way delay climbs
 60 ms over its lowest, and otherwise up 8% a second. Through a policer at 1 and
 2 Mbit/s the stream comes under it and the viewer gets a picture. The connection asks for a keyframe with a picture loss
-indication, at most every 500 ms. It sends a receiver report every second
+indication, at most every 500 ms. If no whole frame reaches the decoder
+at startup or delivery stalls for three seconds, requests retry with backoff
+even in silence. After five seconds without delivery the viewer renews its
+video subscription, then at most every twenty seconds until frames return.
+For both streams and cameras, retransmissions fill known gaps only. If primary
+packets keep advancing behind the playout position for a full repair window,
+the receiver resets the sequence and frame buffers and asks for a keyframe.
+It sends a receiver report every second
 (packets lost, the highest received, and the streamer's last sender report
 echoed). A packet that comes after the frames went on without it, or a second
 time, is counted received once (the 2048 sequence numbers below the highest

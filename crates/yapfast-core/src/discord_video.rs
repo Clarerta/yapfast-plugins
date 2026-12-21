@@ -304,7 +304,10 @@ fn decode(frames: &Receiver<VideoFrame>, feeds: &Mutex<HashMap<u64, Feed>>) {
                     flip: frame.orientation.flip,
                 };
                 match decoder.decode(&frame.data) {
-                    Ok(Some(picture)) => sink(&picture.i420(), turn),
+                    Ok(Some(picture)) => {
+                        sink(&picture.i420(), turn);
+                        frame.decoded();
+                    }
                     Ok(None) => {}
                     Err(error) => {
                         tracing::debug!(%error, "dropped a camera's decoder");

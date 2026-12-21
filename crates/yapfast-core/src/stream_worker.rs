@@ -1064,6 +1064,7 @@ fn watch(
     // For the Stream tab: what had come in at the last report, and the
     // pictures decoded and their size since.
     let mut measured = (Instant::now(), ReceivedSoFar::default());
+    let mut no_picture = None::<Instant>;
     let (mut decoded, mut size) = (0u32, (0, 0));
     while !stop.load(Ordering::Relaxed) {
         while let Ok(control) = sound.controls.try_recv() {
@@ -1138,10 +1139,17 @@ fn watch(
         let picture = match decoder.decode(&frame.data) {
             Ok(Some(picture)) => {
                 decoded += 1;
+                no_picture = None;
                 size = (picture.width, picture.height);
                 picture
             }
-            Ok(None) => continue,
+            Ok(None) => {
+                if no_picture.get_or_insert_with(Instant::now).elapsed() >= Duration::from_secs(2) {
+                    receiver.request_keyframe();
+                    no_picture = None;
+                }
+                continue;
+            }
             Err(error) => {
                 failures += 1;
                 // The first of a run, and then now and again.

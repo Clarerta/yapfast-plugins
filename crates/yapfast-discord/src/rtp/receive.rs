@@ -401,3 +401,43 @@ pub fn picture_loss(sender: u32, media: u32) -> Vec<u8> {
     packet.extend_from_slice(&media.to_be_bytes());
     packet
 }
+
+/// Keep recovery running even when there are no packets to report a loss.
+/// A static desktop may legitimately pause, so space out prolonged retries.
+pub(crate) struct VideoRecovery {
+    next: Instant,
+    refresh: Instant,
+    retry: Duration,
+}
+
+impl VideoRecovery {
+    pub(crate) fn new(now: Instant) -> Self {
+        Self {
+            next: now,
+            refresh: now + Duration::from_secs(5),
+            retry: Duration::from_millis(500),
+        }
+    }
+
+    pub(crate) fn picture(&mut self, now: Instant) {
+        *self = Self::new(now);
+        self.next = now + Duration::from_secs(3);
+    }
+
+    pub(crate) fn request(&mut self, now: Instant) -> bool {
+        if now < self.next {
+            return false;
+        }
+        self.next = now + self.retry;
+        self.retry = (self.retry * 2).min(Duration::from_secs(5));
+        true
+    }
+
+    pub(crate) fn refresh(&mut self, now: Instant) -> bool {
+        if now < self.refresh {
+            return false;
+        }
+        self.refresh = now + Duration::from_secs(20);
+        true
+    }
+}

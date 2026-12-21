@@ -105,6 +105,8 @@ impl Arrived {
 pub struct Reorder {
     /// The extended sequence number of the next packet to hand on.
     next: Option<u64>,
+    /// First time and last number of an advancing run behind the playhead.
+    behind: Option<(Instant, u16, u8)>,
     highest: Option<u64>,
     held: std::collections::BTreeMap<u64, Held>,
     pub(super) missing: std::collections::BTreeMap<u64, Missing>,
@@ -140,6 +142,38 @@ impl Reorder {
                 highest.wrapping_add_signed(i64::from(step))
             }
         }
+    }
+
+    /// RTX can fill a hole, but must never establish or move the sequence
+    /// window. A probe on the RTX SSRC can carry an unrelated number.
+    pub(crate) fn missing_video(&self, sequence: u16) -> bool {
+        self.missing.contains_key(&self.extend(sequence))
+    }
+
+    /// A source may restart numbering on the same SSRC. Require sustained
+    /// forward motion in the old range, not a duplicate or brief reordering.
+    /// Only original media packets can establish this new timeline.
+    pub(crate) fn restart_video(&mut self, sequence: u16, now: Instant) -> bool {
+        if self.next.is_none_or(|next| self.extend(sequence) >= next) {
+            self.behind = None;
+            return false;
+        }
+        let (since, last, count) = self.behind.get_or_insert((now, sequence, 1));
+        let step = sequence.wrapping_sub(*last);
+        if step == 0 {
+            return false;
+        }
+        if step > 128 {
+            self.behind = Some((now, sequence, 1));
+            return false;
+        }
+        *last = sequence;
+        *count = count.saturating_add(1);
+        if *count < 4 || now.duration_since(*since) < GIVE_UP {
+            return false;
+        }
+        *self = Self::default();
+        true
     }
 
     pub fn insert(&mut self, packet: Held, now: std::time::Instant) -> Arrival {

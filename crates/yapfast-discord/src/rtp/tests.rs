@@ -1501,3 +1501,57 @@ fn holds_resends_to_the_target_over_half_a_second() {
     assert!(!limit.allows(1_200, 1_000_000, start + Duration::from_millis(499)));
     assert!(limit.allows(1_200, 1_000_000, start + Duration::from_millis(500)));
 }
+
+#[test]
+fn silent_video_retries_then_stops_when_pictures_return() {
+    let now = Instant::now();
+    let mut recovery = VideoRecovery::new(now);
+    assert!(recovery.request(now));
+    assert!(!recovery.request(now + Duration::from_millis(499)));
+    assert!(recovery.request(now + Duration::from_millis(500)));
+    assert!(!recovery.refresh(now + Duration::from_secs(4)));
+    assert!(recovery.refresh(now + Duration::from_secs(5)));
+    assert!(!recovery.refresh(now + Duration::from_secs(6)));
+    let resumed = now + Duration::from_secs(7);
+    recovery.picture(resumed);
+    assert!(!recovery.request(resumed + Duration::from_secs(2)));
+    assert!(recovery.request(resumed + Duration::from_secs(3)));
+    assert!(!recovery.refresh(resumed + Duration::from_secs(4)));
+}
+
+#[test]
+fn rtx_only_repairs_gaps_and_a_restarted_sender_can_catch_up() {
+    let now = Instant::now();
+    let mut buffer = Reorder::default();
+    let packet = |sequence| Held {
+        sequence,
+        payload_type: H264,
+        marker: true,
+        timestamp: 0,
+        ssrc: 3,
+        payload: vec![1],
+        orientation: None,
+    };
+    assert!(
+        !buffer.missing_video(27000),
+        "a probe cannot start the stream"
+    );
+    buffer.insert(packet(65535), now);
+    buffer.insert(packet(1), now);
+    assert!(buffer.missing_video(0));
+    assert!(!buffer.missing_video(27000));
+    assert_eq!(buffer.insert(packet(0), now), Arrival::Recovered);
+    assert!(!buffer.missing_video(0));
+    assert_eq!(buffer.ready(now).0.len(), 3);
+    assert!(!buffer.restart_video(65535, now));
+    assert!(!buffer.restart_video(65535, now + GIVE_UP), "duplicates");
+    assert!(!buffer.restart_video(2, now + GIVE_UP), "normal wrap");
+    let start = now + GIVE_UP;
+    for sequence in 50000..50003 {
+        assert!(!buffer.restart_video(sequence, start));
+        assert_eq!(buffer.insert(packet(sequence), start), Arrival::Late);
+    }
+    assert!(buffer.restart_video(50003, start + GIVE_UP));
+    assert_eq!(buffer.insert(packet(50003), start + GIVE_UP), Arrival::New);
+    assert_eq!(buffer.ready(start + GIVE_UP).0.len(), 1);
+}
