@@ -221,7 +221,9 @@ impl<'a> super::View<'a> {
         } else {
             Color::TRANSPARENT
         };
-        let preview = pointed.then(|| self.preview_card(&id)).flatten();
+        let preview = (pointed && marks.streaming)
+            .then(|| self.preview_card(&id))
+            .flatten();
         let area = mouse_area(
             container(face)
                 .padding(Padding {
@@ -266,7 +268,7 @@ impl<'a> super::View<'a> {
             // How long they've been in the channel, from when Yapfast saw
             // them join; made only under the pointer, so no clock ticks
             // for it.
-            let since = person.joined.filter(|_| pointed);
+            let since = person.joined.filter(|_| pointed && !marks.streaming);
             return match since {
                 Some(joined) => {
                     let now = yapfast_core::clock::now_ms() / 1000;

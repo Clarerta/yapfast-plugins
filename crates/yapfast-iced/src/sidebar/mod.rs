@@ -374,12 +374,18 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             if !entered {
                 app.sidebar.voice_card_off = false;
             }
+            let changed = (app.pointed.side.as_ref() == Some(&id)) != entered;
             crate::app::point(&mut app.pointed.side, id, entered);
+            let preview = if changed {
+                previews::follow(app)
+            } else {
+                Task::none()
+            };
             // Where the pointer came onto the row, for a peek's height.
             app.peek.placing = entered && app.layout.peek_channels;
             // A DM's nameplate and moving decoration come as it's
             // pointed at; a peek follows the row.
-            return Task::batch([app.ask(), crate::peek::follow(app), previews::follow(app)]);
+            return Task::batch([app.ask(), crate::peek::follow(app), preview]);
         }
         // A server tree lists other places' channels too, which go to
         // their place first.

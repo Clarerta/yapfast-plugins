@@ -1279,8 +1279,7 @@ impl<'a> super::View<'a> {
         if pointed && room.voice && !room.people.is_empty() && !self.s.voice_card_off {
             return iced::widget::tooltip(
                 row,
-                self.preview_card(&room.id)
-                    .unwrap_or_else(|| self.voice_channel_card(&room.people)),
+                self.voice_channel_card(&room.people),
                 iced::widget::tooltip::Position::Right,
             )
             .gap(VOICE_CARD_GAP)
