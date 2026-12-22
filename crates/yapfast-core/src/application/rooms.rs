@@ -198,6 +198,33 @@ impl AppState {
         vec![MenuChoice::ChannelMute, MenuChoice::ChannelNotifications]
     }
 
+    /// The active Discord DM may have a recipient before its members load.
+    pub(super) fn dm_mention(&self, user: &str) -> Option<String> {
+        let room = self.selected_room()?;
+        if !room.direct
+            || room.network != Network::Discord
+            || !self.writable(room)
+            || self.server_settings.is_some()
+            || self.relation(user) == Relation::Me
+            || user.starts_with('@')
+        {
+            return None;
+        }
+        if room.person.as_deref() == Some(user) {
+            return Some(
+                self.person(user)
+                    .map_or_else(|| room.name.clone(), |p| p.name),
+            )
+            .filter(|name| !name.is_empty());
+        }
+        if room.person.is_some() {
+            return None;
+        }
+        self.person(user)
+            .map(|p| p.name)
+            .filter(|name| !name.is_empty())
+    }
+
     /// What someone's menu offers, by Discord user id or Matrix ID: their
     /// profile when Yapfast knows them, a DM, Discord friendship and
     /// blocking, never for this account; in their DM, what the DM's menu
@@ -222,6 +249,9 @@ impl AppState {
             && (self.selected.is_some() || self.dm_with(user).is_some());
         if listed || friend {
             choices.push(MenuChoice::Profile);
+        }
+        if self.dm_mention(user).is_some() {
+            choices.push(MenuChoice::Mention);
         }
         if !me && self.can_message(user) {
             choices.push(MenuChoice::Message);
@@ -304,6 +334,12 @@ impl AppState {
             } else {
                 MenuChoice::Pin
             });
+        }
+        if self.selected.as_deref() == Some(id)
+            && let Some(person) = room.person.as_deref()
+            && self.dm_mention(person).is_some()
+        {
+            choices.push(MenuChoice::Mention);
         }
         // Adding to Favorites comes early and taking it off near the end, as
         // in Discord's menus.

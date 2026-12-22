@@ -1664,7 +1664,20 @@ impl AppState {
                 message.color,
             )
         });
-        for (id, name, username, avatar, color) in people.chain(authors) {
+        // Match the name inserted by the DM context menu even before chat history loads.
+        let direct = self.selected_room().filter(|r| on_discord && r.direct);
+        let recipient = direct.and_then(|r| {
+            r.person
+                .as_deref()
+                .map(|id| (id, &r.name, None, &r.avatar, None))
+        });
+        let callers = direct
+            .into_iter()
+            .flat_map(|r| &r.people)
+            .map(|p| (p.id.as_str(), &p.name, None, &p.avatar, None));
+        for (id, name, username, avatar, color) in
+            people.chain(authors).chain(recipient).chain(callers)
+        {
             let id = discord::sender_user(id).unwrap_or(id);
             if id.is_empty() || name.is_empty() || !seen.insert(id.to_owned()) {
                 continue;

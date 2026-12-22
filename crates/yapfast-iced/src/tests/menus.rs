@@ -469,6 +469,37 @@ fn a_submenu_folds_down_under_its_row_when_chosen() {
 }
 
 #[test]
+fn mentioning_a_group_member_inserts_into_the_open_draft() {
+    let (mut app, _folder) = super::preview();
+    app.client.app = member_server(&["30"]);
+    super::change(&mut app, |state| {
+        let selected = state.selected.clone();
+        let room = state
+            .rooms
+            .iter_mut()
+            .find(|r| Some(&r.id) == selected.as_ref())
+            .unwrap();
+        let room = std::sync::Arc::make_mut(room);
+        room.direct = true;
+        room.id = "discord:@me:31".into();
+        state.selected = Some(room.id.clone());
+    });
+    app.client.dispatch(Action::SetDraft("hello".into()));
+    let _ = app.sync();
+    let _ = crate::person_menu::open_person_menu(
+        &mut app,
+        "3",
+        Point::new(300.0, 200.0),
+        crate::person_menu::CONTEXT_MENU,
+    );
+    let at = index(&app, "Mention");
+    let _ = app.update(Message::Menu(crate::menus::Event::Choose(at)));
+    assert!(app.win.menu.is_none());
+    assert_eq!(app.client.state().draft(), "hello @Cara ");
+    assert_eq!(app.composer.draft_known, "hello @Cara ");
+}
+
+#[test]
 fn a_members_roles_tick_in_place_and_invite_to_server_lists_the_servers() {
     let (mut app, _folder) = super::preview();
     let mut core = member_server(&["30"]);

@@ -562,6 +562,17 @@ fn a_discord_dms_menu_manages_its_person_and_notifications() {
     let mut in_dm = app.state.menu_choices(dm);
     in_dm.retain(|choice| *choice != CopyLink);
     assert_eq!(app.state.person_choices("2"), in_dm);
+    assert_eq!(in_dm.iter().filter(|c| **c == Mention).count(), 1);
+    assert!(app.voice_person_choices(dm, "2").contains(&Mention));
+    assert!(!app.person_choices("1").contains(&Mention));
+    app.dispatch(Action::SetDraft("hello".into()));
+    app.dispatch(Action::MentionPerson("2".into()));
+    assert_eq!(app.state.draft(), "hello @Annie ");
+    assert_eq!(
+        crate::mention::wire(app.state.draft(), &app.state.mention_candidates()),
+        "hello <@2> "
+    );
+    app.dispatch(Action::SetDraft(String::new()));
     app.apply(discord_event(snapshot(false, true, true, true)));
 
     // Pinning puts it first on this device, until it's unpinned or closed.

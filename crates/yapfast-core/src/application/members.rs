@@ -106,8 +106,7 @@ impl Application {
     /// Someone's menu in a voice channel, from a right click on them in its
     /// call or under it in the channel list: their menu as a member of its
     /// server, with what the call offers, as Discord's has it. Nothing in a
-    /// DM's or a Matrix room's call, where the right click sets only their
-    /// volume.
+    /// Matrix call. An open Discord DM also offers Mention beside volume.
     pub fn voice_person_choices(&self, room: &str, user: &str) -> Vec<MenuChoice> {
         #[cfg(feature = "discord")]
         if self.is_member_place(room, user) {
@@ -115,7 +114,9 @@ impl Application {
             self.offer_invite(user, &mut choices);
             return choices;
         }
-        let _ = (room, user);
+        if self.state.selected.as_deref() == Some(room) && self.state.dm_mention(user).is_some() {
+            return vec![MenuChoice::Mention];
+        }
         vec![]
     }
 
@@ -452,8 +453,15 @@ impl Application {
         let writable = state
             .selected_room()
             .is_some_and(|room| state.writable(room));
-        let person = state.person(&user);
-        let (true, Some(person), false) = (writable, person, state.relation(&user) == Relation::Me)
+        let name = if state
+            .selected_room()
+            .is_some_and(|room| room.direct && room.network == Network::Discord)
+        {
+            state.dm_mention(&user)
+        } else {
+            state.person(&user).map(|p| p.name)
+        };
+        let (true, Some(name), false) = (writable, name, state.relation(&user) == Relation::Me)
         else {
             return vec![];
         };
@@ -462,7 +470,7 @@ impl Application {
             draft.push(' ');
         }
         draft.push('@');
-        draft.push_str(&person.name);
+        draft.push_str(&name);
         draft.push(' ');
         self.dispatch(Action::SetDraft(draft))
     }
