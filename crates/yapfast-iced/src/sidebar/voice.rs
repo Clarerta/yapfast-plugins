@@ -221,6 +221,7 @@ impl<'a> super::View<'a> {
         } else {
             Color::TRANSPARENT
         };
+        let preview = pointed.then(|| self.preview_card(&id)).flatten();
         let area = mouse_area(
             container(face)
                 .padding(Padding {
@@ -255,6 +256,12 @@ impl<'a> super::View<'a> {
             .drag(move |_| {
                 Message::Arrange(crate::arrange::Event::Take(room.clone(), user.clone()))
             });
+        if let Some(card) = preview {
+            return tooltip(drags, card, tooltip::Position::Right)
+                .gap(8)
+                .snap_within_viewport(true)
+                .into();
+        }
         if !marks.elsewhere {
             // How long they've been in the channel, from when Yapfast saw
             // them join; made only under the pointer, so no clock ticks

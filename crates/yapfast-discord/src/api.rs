@@ -2672,6 +2672,29 @@ impl Api {
             .await
     }
 
+    /// Only ask for a still. Discord checks CONNECT on the channel.
+    pub async fn stream_thumbnail(&self, key: &str) -> Result<Vec<u8>> {
+        let (guild, channel, user) = crate::stream::parse(key).context("invalid stream key")?;
+        let valid = |id: &str| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit());
+        if !(valid(guild) || guild == crate::ready::PRIVATE)
+            || !valid(channel)
+            || !valid(user)
+            || crate::stream::key(guild, channel, user) != key
+        {
+            bail!("invalid stream key");
+        }
+        let path = format!("/streams/{key}/preview");
+        let body = self.json(self.request(Method::GET, &path)).await?;
+        let url = body
+            .get("url")
+            .and_then(Value::as_str)
+            .context("no stream preview")?;
+        if !discord_file(url) {
+            bail!("not a Discord preview");
+        }
+        self.download(url, 2 * 1024 * 1024).await
+    }
+
     /// Shows `thumbnail`, a JPEG as a data URI, as the preview of this
     /// account's live stream, as Discord's client does every few minutes.
     pub async fn stream_preview(&self, stream_key: &str, thumbnail: &str) -> Result<()> {

@@ -594,3 +594,18 @@ and [the issue about it](https://github.com/GPUOpen-LibrariesAndSDKs/AMF/issues/
 The Stream tab gives the size Yapfast encodes, before the rounding.
 
 Wine has no AMF runtime, so there AMF fails to open and x264 encodes.
+
+## Sidebar previews
+
+Hover over a voice channel or a DM with a call for 300 ms to see available
+Go Live thumbnails. Hover over one participant for a larger still. A page
+shows up to four people and advances every five seconds when there are more.
+A camera icon indicates that the camera is on. Camera video belongs to
+the call and is never fetched by hovering.
+
+The sidebar checks the current roster and channel access before requesting
+a thumbnail. Discord checks CONNECT on `GET /streams/{stream_key}/preview`.
+The client downloads the returned image from Discord's CDN, caps the file at
+2 MiB and decodes it to fit 640 by 360. Picture keys include the minute so
+that a later hover can retry a missing preview. This path skips disk caching
+and sends no voice join or stream watch command.
