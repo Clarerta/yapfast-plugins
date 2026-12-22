@@ -102,7 +102,51 @@ impl Input {
 }
 
 /// Each monitored application's sound, by the system's number for it.
-type Inputs = Arc<Mutex<HashMap<u32, Input>>>;
+type Sources = Mutex<HashMap<u32, Input>>;
+type Inputs = Arc<Sources>;
+
+// The player is in the client. Only live all-application shares subscribe.
+// Never block local playback or keep a recording when nobody is listening.
+pub(crate) static MESSAGES: std::sync::LazyLock<tokio::sync::broadcast::Sender<Vec<u8>>> =
+    std::sync::LazyLock::new(|| tokio::sync::broadcast::channel(8).0);
+
+pub(crate) fn forward_message(samples: &[i16]) {
+    if MESSAGES.receiver_count() != 0 {
+        for chunk in samples.chunks(FRAME) {
+            let _ = MESSAGES.send(bytemuck::cast_slice(chunk).to_vec());
+        }
+    }
+}
+
+// The worker reads these on its control thread even when the picture is
+// stationary. A stopped mixer takes its backlog with it.
+#[derive(Clone, Default)]
+pub(crate) struct Messages(Arc<Mutex<std::sync::Weak<Sources>>>);
+
+impl Messages {
+    fn connect(&self, inputs: &Inputs, audio: crate::voice::StreamAudio) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = match audio {
+            crate::voice::StreamAudio::All => Arc::downgrade(inputs),
+            _ => std::sync::Weak::new(),
+        };
+    }
+
+    pub(crate) fn push(&self, stereo: &[u8]) {
+        if stereo.is_empty() || !stereo.len().is_multiple_of(4) || stereo.len() > FRAME * 2 {
+            return;
+        }
+        let Some(inputs) = self.0.lock().unwrap_or_else(|e| e.into_inner()).upgrade() else {
+            return;
+        };
+        // u32::MAX is the invalid PulseAudio index. WASAPI uses a single input.
+        let mut sources = inputs.lock().unwrap_or_else(|e| e.into_inner());
+        sources.entry(u32::MAX).or_default().push(
+            stereo
+                .chunks_exact(2)
+                .map(|pair| f32::from(i16::from_ne_bytes([pair[0], pair[1]])) / 32768.0),
+        );
+    }
+}
 
 /// A mixed sample, bent rather than clipped at full scale: up to [`KNEE`]
 /// exactly as it summed, and above it towards full scale without reaching it.
@@ -199,11 +243,16 @@ pub struct Capture {
 
 impl Capture {
     /// Starts capturing other applications' sound and sending it as Opus.
-    pub fn start(sound: SoundSender, audio: crate::voice::StreamAudio) -> Result<Self> {
+    pub(crate) fn start(
+        sound: SoundSender,
+        audio: crate::voice::StreamAudio,
+        messages: &Messages,
+    ) -> Result<Self> {
         let inputs = Inputs::default();
         let stop = Arc::new(AtomicBool::new(false));
         let mut encoder = opus::Encoder::new(2, opus::Application::Audio, BITRATE)?;
         let capture = listen(inputs.clone(), stop.clone(), audio)?;
+        messages.connect(&inputs, audio);
         let stopping = stop.clone();
         let mut capture = Self {
             stop,
@@ -291,6 +340,31 @@ fn scale(pcm: &mut [i16], volume: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn messages_only_join_the_current_all_applications_mix() {
+        use crate::voice::StreamAudio;
+        let messages = Messages::default();
+        let inputs = Inputs::default();
+        let stereo = [8192i16, -16384].repeat(FRAME / 2);
+        let bytes = bytemuck::cast_slice(&stereo);
+        for mode in [StreamAudio::Off, StreamAudio::Window(1)] {
+            messages.connect(&inputs, mode);
+            messages.push(bytes);
+            assert!(inputs.lock().unwrap().is_empty());
+        }
+        messages.connect(&inputs, StreamAudio::All);
+        messages.push(bytes);
+        messages.push(bytes);
+        let mut out = [0.; FRAME];
+        assert!(mix(&mut inputs.lock().unwrap(), &mut out));
+        assert_eq!(&out[..2], &[0.25, -0.5]);
+        drop(inputs);
+        messages.push(bytes);
+        let fresh = Inputs::default();
+        messages.connect(&fresh, StreamAudio::All);
+        assert!(!mix(&mut fresh.lock().unwrap(), &mut out));
+    }
 
     #[test]
     fn mixes_applications_once_each_has_enough() {

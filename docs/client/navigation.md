@@ -281,3 +281,9 @@ View, Open or Join, which does what a click on the channel in the list
 does (Join joins a voice channel's call), and a box ticked while the
 channel list follows it; a
 click on the row ticks it or clears it, unless its category follows it.
+
+## Home animation
+
+Five Home presses within two seconds play a seven-second animation on the
+account card. The cat spins the current account picture on a shaded sphere.
+Accounts without a cached picture use their initials.

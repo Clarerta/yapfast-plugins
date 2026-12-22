@@ -117,10 +117,29 @@ impl Share {
 }
 
 /// The next report from the share's worker, or never without a share.
-async fn next_report(share: &mut Option<Share>) -> Option<Report> {
-    match share {
-        Some(share) => share.reports.recv().await,
-        None => std::future::pending().await,
+async fn next_report(
+    share: &mut Option<Share>,
+    messages: &mut Option<tokio::sync::broadcast::Receiver<Vec<u8>>>,
+) -> Option<Report> {
+    let Some(share) = share else {
+        return std::future::pending().await;
+    };
+    let Some(receiver) = messages else {
+        return share.reports.recv().await;
+    };
+    loop {
+        tokio::select! {
+            report = share.reports.recv() => return report,
+            chunk = receiver.recv() => match chunk {
+                Ok(bytes) => {
+                    if share.worker.tell(&stream_worker::Control::VoiceMessage(bytes)).is_err() {
+                        return None;
+                    }
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(_) => return share.reports.recv().await,
+            }
+        }
     }
 }
 
@@ -476,6 +495,7 @@ pub(crate) async fn call(
     let mut opening: Opening = None;
     let mut cameras = Cameras::start(call.video_frames());
     let mut share: Option<Share> = None;
+    let mut messages = None;
     let mut starting: Starting = None;
     let mut watches: Vec<Watch> = Vec::new();
     // Ringing the others while they haven't come, with the ringback heard meanwhile.
@@ -657,6 +677,11 @@ pub(crate) async fn call(
                 ringback = calling
                     .then(|| Ringer::start(Tone::Outgoing, state.speaker.as_deref()))
                     .and_then(|started| started.inspect_err(|error| tracing::warn!(%error, "could not play the ringback")).ok());
+            }
+            let share_messages = share.is_some() && state.stream_audio == crate::voice::StreamAudio::All
+                && state.sharing.as_ref().is_some_and(|s| s.phase == SharePhase::Live);
+            if share_messages != messages.is_some() {
+                messages = share_messages.then(|| crate::stream_audio::MESSAGES.subscribe());
             }
             tokio::select! {
                 command = commands.recv() => {
@@ -882,7 +907,7 @@ pub(crate) async fn call(
                     discord.set_self(guild, &channel, state.muted, state.deafened || state.fake_deafened, state.camera_phase == CameraPhase::On);
                     snapshots.send_replace(state.clone());
                 }
-                report = next_report(&mut share) => {
+                report = next_report(&mut share, &mut messages) => {
                     match report {
                         Some(Report::AudioError(error)) => state.error = Some(error),
                         Some(Report::GpuEncodingFallback { active }) => {

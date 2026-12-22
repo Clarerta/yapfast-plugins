@@ -281,6 +281,12 @@ an audio error and keeps the video running without falling back to all applicati
 Choosing No audio stops and releases capture; choosing another source opens a
 fresh capture on the same stream connection.
 
+All applications includes voice messages played in Yapfast. The message player
+forwards its stereo output after volume and speed adjustments to the live
+share worker. The worker mixes it with application audio. The system capture
+still excludes Yapfast to keep the call and notifications out of the mix.
+No audio and single-application shares receive no forwarded messages.
+
 Yapfast remembers the choice with the stream's quality (`devices.json`, its
 `audio`), as Discord's client keeps its Share Audio switch with the resolution
 and frame rate (`soundshareEnabled` in its `ApplicationStreamingSettingsStore`).
@@ -295,7 +301,7 @@ window of its program open, shows as Unavailable application. A live stream's
 audio changes only when it's chosen.
 
 By default a shared screen carries the sound every other application plays, as Discord's
-client and Vesktop share it; Yapfast's own sound stays out, so viewers never hear
+client and Vesktop share it; Yapfast's call audio stays out, so viewers never hear
 the call echoed back (`stream_audio`, with `audio_io::others` hearing the
 applications). On Windows that means Yapfast's own process tree: another
 Discord client's call is shared, since only its own processes can be left out

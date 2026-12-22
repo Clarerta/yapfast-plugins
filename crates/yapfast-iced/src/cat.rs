@@ -9,10 +9,7 @@ use crate::{
 use iced::{
     Length, Point, Rectangle, Size, Theme,
     advanced::{
-        Clipboard, Layout, Shell, Widget,
-        image::{self as raster, Handle},
-        layout, mouse, renderer,
-        widget::Tree,
+        Clipboard, Layout, Shell, Widget, image::Handle, layout, mouse, renderer, widget::Tree,
     },
 };
 use std::time::{Duration, Instant};
@@ -58,7 +55,7 @@ pub fn home(app: &mut App) -> iced::Task<Message> {
         .avatar
         .as_deref()
         .and_then(|url| app.ctx().picture(url, SIDE, SIDE, true))
-        .and_then(circle)
+        .filter(|h| matches!(h, Handle::Rgba { .. }))
         .unwrap_or_else(|| initial(&account.name));
     let Some(frames) = frames() else {
         return iced::Task::none();
@@ -66,6 +63,7 @@ pub fn home(app: &mut App) -> iced::Task<Message> {
     app.cat.show = Some(Show {
         start,
         avatar,
+        globe: Default::default(),
         frames,
         name: account.name.clone(),
         url: account.avatar.clone(),
@@ -82,6 +80,7 @@ pub fn home(app: &mut App) -> iced::Task<Message> {
 pub struct Show {
     pub(crate) start: Instant,
     avatar: Handle,
+    globe: std::cell::RefCell<Option<(u32, Handle)>>,
     frames: Vec<Handle>,
     name: String,
     url: Option<String>,
@@ -112,35 +111,84 @@ fn frames() -> Option<Vec<Handle>> {
     )
 }
 
-// Rotated images don't get the renderer's normal rounded clip. Mask once,
-// using premultiplied channels on the software renderer.
-fn circle(handle: Handle) -> Option<Handle> {
+// Inverse-map each visible point on the sphere into the account picture.
+// Light stays in screen space while the surface turns under the tongue.
+fn globe(avatar: &Handle, angle: f32, fade: f32) -> Handle {
     let Handle::Rgba {
         width,
         height,
         pixels,
         ..
-    } = handle
+    } = avatar
     else {
-        return None;
+        return avatar.clone();
     };
-    let mut data = pixels.to_vec();
-    let r = width as f32 * 0.5;
+    let (w, h) = (*width as usize, *height as usize);
+    let mut data = vec![0; (SIDE * SIDE * 4) as usize];
+    let radius = SIDE as f32 / 2.0;
     let gpu = crate::renderer::gpu();
-    for (i, p) in data.chunks_exact_mut(4).enumerate() {
-        let x = (i as u32 % width) as f32 + 0.5 - r;
-        let y = (i as u32 / width) as f32 + 0.5 - r;
-        let coverage = (r + 0.5 - x.hypot(y)).clamp(0.0, 1.0);
-        for c in &mut p[if gpu { 3 } else { 0 }..] {
-            *c = (*c as f32 * coverage).round() as u8;
+    let (sin, cos) = (-angle).sin_cos();
+    let (ax, az) = (0.18_f32, 0.42_f32);
+    let ay = (1.0 - ax * ax - az * az).sqrt();
+    for (i, dst) in data.chunks_exact_mut(4).enumerate() {
+        let x = (i as u32 % SIDE) as f32 + 0.5 - radius;
+        let y = (i as u32 / SIDE) as f32 + 0.5 - radius;
+        let coverage = (radius + 0.5 - x.hypot(y)).clamp(0.0, 1.0);
+        if coverage == 0.0 {
+            continue;
+        }
+        let (x, y) = (x / radius, y / radius);
+        let z = (1.0 - x * x - y * y).max(0.0).sqrt();
+        let k = (ax * x + ay * y + az * z) * (1.0 - cos);
+        let u = cos * x + sin * (ay * z - az * y) + ax * k;
+        let v = cos * y + sin * (az * x - ax * z) + ay * k;
+        let depth = cos * z + sin * (ax * y - ay * x) + az * k;
+        // Repeat the face once per hemisphere, with the same handedness.
+        let lon = u.atan2(depth) / std::f32::consts::PI;
+        let lat = v.clamp(-1.0, 1.0).asin() / std::f32::consts::PI;
+        let tx = (0.5 + x * 0.5 * (1.0 - fade) + lon * fade).rem_euclid(1.0) * w as f32;
+        let ty = (0.5 + y * 0.5 * (1.0 - fade) + lat * fade) * h as f32;
+        let px = (tx + w as f32 - 0.5).rem_euclid(w as f32);
+        let py = (ty - 0.5).clamp(0.0, (h - 1) as f32);
+        let x0 = px as usize % w;
+        let x1 = (x0 + 1) % w;
+        let y0 = py as usize;
+        let y1 = (y0 + 1).min(h - 1);
+        let light = (0.80 * z - 0.39 * x - 0.45 * y).max(0.0);
+        let shade = 1.0 + fade * (0.39 * z + 0.37 * light - 0.66);
+        let shine = fade * (46.0 * light.powi(22) + 32.0 * (1.0 - z).powi(3));
+        let sample = |c: usize| {
+            let row = |j: usize| {
+                let read = |col: usize| pixels[(j * w + col) * 4 + c] as f32;
+                read(x0) * (1.0 - px.fract()) + read(x1) * px.fract()
+            };
+            row(y0) * (1.0 - py.fract()) + row(y1) * py.fract()
+        };
+        let alpha = sample(3);
+        dst[3] = (coverage * alpha).round() as u8;
+        for (c, channel) in dst[..3].iter_mut().enumerate() {
+            let value = sample(c) * shade;
+            *channel = if gpu {
+                value + shine
+            } else {
+                coverage * (value + shine * alpha / 255.0).min(alpha)
+            }
+            .round() as u8;
         }
     }
-    Some(Handle::from_rgba(width, height, data))
+    Handle::from_rgba(SIDE, SIDE, data)
 }
 
 fn initial(name: &str) -> Handle {
     let mut canvas = paint::Canvas::new(SIDE, SIDE);
-    canvas.circle(0.0, 0.0, SIDE as f32, paint::Ink(pictures::tint(name), 1.0));
+    canvas.rounded(
+        0.0,
+        0.0,
+        SIDE as f32,
+        SIDE as f32,
+        0.0,
+        paint::Ink(pictures::tint(name), 1.0),
+    );
     let style = yapfast_core::chat::NameStyle::new(0, 1, &[]);
     if let Some(mut look) = crate::looks::name_look(Some(&style), name, true, true) {
         look.main = 0xffffff;
@@ -215,23 +263,18 @@ impl Widget<Message, Theme, Renderer> for Spin<'_> {
         _: &renderer::Style,
         layout: Layout<'_>,
         _: mouse::Cursor,
-        viewport: &Rectangle,
+        _: &Rectangle,
     ) {
-        use iced::advanced::image::Renderer as _;
         let bounds = layout.bounds();
-        let (index, angle, fade) = pose(self.0.start.elapsed());
-        renderer.draw_image(
-            raster::Image {
-                handle: self.0.avatar.clone(),
-                filter_method: raster::FilterMethod::Linear,
-                rotation: iced::Radians(angle),
-                border_radius: Default::default(),
-                opacity: 1.0,
-                snap: false,
-            },
-            bounds,
-            *viewport,
-        );
+        let tick = (self.0.start.elapsed().as_secs_f32() * FPS).floor() as u32;
+        let (index, angle, fade) = pose(Duration::from_secs_f32(tick as f32 / FPS));
+        let mut cached = self.0.globe.borrow_mut();
+        if cached.as_ref().is_none_or(|(last, _)| *last != tick) {
+            *cached = Some((tick, globe(&self.0.avatar, angle, fade)));
+        }
+        if let Some((_, picture)) = cached.as_ref() {
+            draw_picture(renderer, picture, bounds, [0.0; 4], 1.0);
+        }
         let side = self.1 * 1.15;
         let at = Point::new(
             bounds.x + self.1 * 0.73 + (1.0 - fade) * 6.0,
@@ -262,6 +305,26 @@ mod tests {
         assert!(cat.pressed(next));
         assert!(!cat.pressed(next));
     }
+    #[test]
+    fn globe_moves_the_center_and_keeps_a_round_silhouette() {
+        let mut pixels = vec![255; (SIDE * SIDE * 4) as usize];
+        for (i, p) in pixels.chunks_exact_mut(4).enumerate() {
+            p[0] = if i as u32 % SIDE < SIDE / 4 { 240 } else { 0 };
+        }
+        let avatar = Handle::from_rgba(SIDE, SIDE, pixels);
+        let center = |angle| {
+            let Handle::Rgba { pixels, .. } = globe(&avatar, angle, 1.0) else {
+                unreachable!()
+            };
+            assert_eq!(pixels[3], 0);
+            let at = ((SIDE / 2 * SIDE + SIDE / 2) * 4) as usize;
+            assert_eq!(pixels[at + 3], 255);
+            pixels[at]
+        };
+        assert!(center(1.1) > center(0.0) + 100);
+        assert_eq!(center(0.0), center(std::f32::consts::TAU));
+    }
+
     #[test]
     fn cutout_and_spin_end_together() {
         assert_eq!(frames().unwrap().len(), FRAMES);
