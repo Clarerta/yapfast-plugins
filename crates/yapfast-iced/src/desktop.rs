@@ -236,6 +236,22 @@ pub trait Desktop: Send + Sync {
     /// Updates the notification count on the window's taskbar icon on Windows.
     #[cfg(windows)]
     fn taskbar_unread(&self, _window: &dyn iced::window::Window, _unread: u8) {}
+    /// Puts `window` above every other topmost window, without taking the
+    /// focus or moving it: the voice overlay asks again every few seconds,
+    /// as a game that makes itself topmost would bury it. Windows only.
+    fn keep_on_top(&self, _window: &dyn iced::window::Window) {}
+    /// Shows or hides `window` without taking the focus, where the desktop
+    /// can: the voice overlay hides between speakers so a quiet call holds
+    /// no window on screen. Whether it did.
+    fn show_without_focus(&self, _window: &dyn iced::window::Window, _show: bool) -> bool {
+        false
+    }
+    /// Which half of its monitor `window`'s middle is in: whether the right
+    /// one, and whether the lower one. None where the desktop can't say.
+    fn screen_side(&self, _window: &dyn iced::window::Window) -> Option<(bool, bool)> {
+        None
+    }
+
     /// Updates the app's notification count on a Linux panel or dock.
     #[cfg(target_os = "linux")]
     fn launcher_unread(&self, _unread: i64) {}

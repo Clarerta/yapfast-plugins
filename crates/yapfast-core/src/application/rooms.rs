@@ -213,6 +213,33 @@ impl AppState {
         vec![MenuChoice::ChannelMute, MenuChoice::ChannelNotifications]
     }
 
+    /// The active Discord DM may have a recipient before its members load.
+    pub(super) fn dm_mention(&self, user: &str) -> Option<String> {
+        let room = self.selected_room()?;
+        if !room.direct
+            || room.network != Network::Discord
+            || !self.writable(room)
+            || self.server_settings.is_some()
+            || self.relation(user) == Relation::Me
+            || user.starts_with('@')
+        {
+            return None;
+        }
+        if room.person.as_deref() == Some(user) {
+            return Some(
+                self.person(user)
+                    .map_or_else(|| room.name.clone(), |p| p.name),
+            )
+            .filter(|name| !name.is_empty());
+        }
+        if room.person.is_some() {
+            return None;
+        }
+        self.person(user)
+            .map(|p| p.name)
+            .filter(|name| !name.is_empty())
+    }
+
     /// What someone's menu offers, by Discord user id or Matrix ID: their
     /// profile when Yapfast knows them, a DM, Discord friendship and
     /// blocking, never for this account; in their DM, what the DM's menu
@@ -237,6 +264,9 @@ impl AppState {
             && (self.selected.is_some() || self.dm_with(user).is_some());
         if listed || friend {
             choices.push(MenuChoice::Profile);
+        }
+        if self.dm_mention(user).is_some() {
+            choices.push(MenuChoice::Mention);
         }
         if !me && self.can_message(user) {
             choices.push(MenuChoice::Message);
@@ -319,6 +349,12 @@ impl AppState {
             } else {
                 MenuChoice::Pin
             });
+        }
+        if self.selected.as_deref() == Some(id)
+            && let Some(person) = room.person.as_deref()
+            && self.dm_mention(person).is_some()
+        {
+            choices.push(MenuChoice::Mention);
         }
         // Adding to Favorites comes early and taking it off near the end, as
         // in Discord's menus.
@@ -769,6 +805,46 @@ impl Application {
         for room in &rooms {
             self.state.unreads.remove(room);
         }
+        rooms
+            .into_iter()
+            .map(|room| Effect::Backend(Command::MarkRead { room, sync }))
+            .collect()
+    }
+
+    /// Marks every unread conversation read at once, in every server and DM,
+    /// as the rail's Read All tile asks, as Vencord's ReadAllNotificationsButton
+    /// does for Discord's client.
+    pub(super) fn mark_all_read(&mut self) -> Vec<Effect> {
+        let mut rooms: Vec<String> = Vec::new();
+        for server in &self.state.servers {
+            rooms.extend(
+                self.state
+                    .unread_channels(&server.id)
+                    .map(|room| room.id.clone()),
+            );
+        }
+        // DMs, and whatever else is listed unread outside a server.
+        rooms.extend(
+            self.state
+                .rooms
+                .iter()
+                .filter(|room| room.unread > 0 || room.mentions > 0)
+                .map(|room| room.id.clone()),
+        );
+        rooms.sort();
+        rooms.dedup();
+        if rooms
+            .iter()
+            .any(|room| self.state.selected.as_deref() == Some(room.as_str()))
+        {
+            self.state.caught_up = true;
+        }
+        // The inbox's messages of a room read go: those it has next time
+        // are new.
+        for room in &rooms {
+            self.state.unreads.remove(room);
+        }
+        let sync = self.state.sync_discord_reads;
         rooms
             .into_iter()
             .map(|room| Effect::Backend(Command::MarkRead { room, sync }))

@@ -807,6 +807,8 @@ pub struct AppState {
     pub show_hidden_channels: bool,
     /// Reading a Discord channel in Yapfast marks it read on Discord too.
     pub sync_discord_reads: bool,
+    /// Deleted messages and earlier versions the log keeps, and whose.
+    pub message_log: chat::MessageLogSettings,
     /// Whether a new reply notifies the person it replies to, until it's
     /// switched for that reply.
     pub reply_ping: bool,
@@ -1793,7 +1795,20 @@ impl AppState {
                 message.color,
             )
         });
-        for (id, name, username, avatar, color) in people.chain(authors) {
+        // Match the name inserted by the DM context menu even before chat history loads.
+        let direct = self.selected_room().filter(|r| on_discord && r.direct);
+        let recipient = direct.and_then(|r| {
+            r.person
+                .as_deref()
+                .map(|id| (id, &r.name, None, &r.avatar, None))
+        });
+        let callers = direct
+            .into_iter()
+            .flat_map(|r| &r.people)
+            .map(|p| (p.id.as_str(), &p.name, None, &p.avatar, None));
+        for (id, name, username, avatar, color) in
+            people.chain(authors).chain(recipient).chain(callers)
+        {
             let id = discord::sender_user(id).unwrap_or(id);
             if id.is_empty() || name.is_empty() || !seen.insert(id) {
                 continue;
@@ -2167,6 +2182,9 @@ pub enum Action {
     /// Mark a listed conversation read, or every conversation of a listed
     /// server, as their menus do.
     MarkRead(String),
+    /// Mark every unread conversation read at once, in every server and DM,
+    /// as the rail's Read All tile does.
+    MarkAllRead,
     /// Go to wherever a conversation is listed and open it.
     Open(String),
     /// [`Action::Open`], showing the conversation's messages: a voice
@@ -2227,6 +2245,9 @@ pub enum Action {
     /// Delete a message without asking first, as Shift and a click on its
     /// Delete do in Discord's client.
     DeleteNow(String),
+    /// Forget what the log kept of a message: a deleted one goes from the
+    /// timeline, and an edited one keeps only its current text.
+    ForgetHistory(String),
     /// Vote for these answers of a Discord message's poll, by item, in
     /// place of this account's vote; none takes it back.
     Vote {
@@ -3089,6 +3110,9 @@ pub enum Action {
     },
     /// List Discord channels this account can't see, locked.
     ShowHiddenChannels(bool),
+    /// What the message log keeps: deleted messages marked, earlier versions
+    /// of edits, and whose messages count.
+    MessageLog(chat::MessageLogSettings),
     /// Whether new replies notify the person they reply to.
     ReplyPing(bool),
     /// Switch whether the reply being written notifies its author: in the
@@ -4707,6 +4731,7 @@ impl Application {
                 self.select_room(id)
             }
             Action::MarkRead(id) => self.mark_read(id),
+            Action::MarkAllRead => self.mark_all_read(),
             Action::EditLast => self.edit_last(),
             Action::OpenNewDm => self.open_new_dm(),
             Action::NewDmQuery(query) => {
@@ -4739,6 +4764,7 @@ impl Application {
             Action::React { item, key } => self.react(item, key),
             Action::RequestDelete(item) => self.request_delete(item),
             Action::DeleteNow(item) => self.delete_now(item),
+            Action::ForgetHistory(item) => self.forget_history(item),
             Action::Vote { item, answers } => self.vote(item, answers),
             Action::OpenPollDraft => self.open_poll_draft(),
             Action::EditPoll(edit) => self.edit_poll(edit),
@@ -5785,6 +5811,16 @@ impl Application {
             Action::SyncDiscordReads(sync) => {
                 self.state.sync_discord_reads = sync;
                 vec![]
+            }
+            Action::MessageLog(settings) => {
+                self.state.message_log = settings;
+                if self.state.preview || self.state.discord_user.is_none() {
+                    vec![]
+                } else {
+                    vec![Effect::Backend(Command::Discord(
+                        DiscordCommand::MessageLog(settings),
+                    ))]
+                }
             }
             Action::ShowProfile { user, large } => self.show_profile(user, large),
             Action::ShowDmProfile(id) => self.show_dm_profile(id),

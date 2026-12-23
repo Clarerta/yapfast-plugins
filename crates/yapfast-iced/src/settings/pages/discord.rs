@@ -57,6 +57,11 @@ impl<'a> Page<'a> {
         let sync = self
             .card(Card::DiscordSync)
             .push(self.flip(
+                Key::PluginDeafen,
+                prefs.plugin_fake_deafen.unwrap_or(true),
+                Pref::PluginDeafen,
+            ))
+            .push(self.flip(
                 Key::HiddenChannels,
                 prefs.show_hidden_channels,
                 Pref::ShowHiddenChannels,

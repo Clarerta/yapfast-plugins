@@ -37,6 +37,11 @@ impl App {
                 self.themes.unfocused(&self.theme.id),
             ),
             account: &self.account,
+            cat: self
+                .cat
+                .show
+                .as_ref()
+                .filter(|show| show.matches(&self.account)),
             build: &self.build,
             #[cfg(feature = "plugins")]
             plugins_ui: self.plugin_ui.as_deref(),
@@ -271,6 +276,10 @@ impl App {
                         crate::picker::keep_emoji(self, near, first);
                     }
                     Request::Restart => tasks.push(self.restart()),
+                    Request::EditOverlay(on) => tasks.push(crate::call::overlay::update(
+                        self,
+                        crate::call::overlay::Event::Edit(on),
+                    )),
                     Request::ReadSystemMotion => tasks.push(crate::shell::read_system_motion()),
                     #[cfg(feature = "plugins")]
                     Request::RefreshPlugins => self.refresh_plugins(),

@@ -4923,6 +4923,11 @@ impl Discord {
         self.api.stream_preview(stream_key, thumbnail).await
     }
 
+    /// Downloads a Go Live still without opening a voice session.
+    pub async fn stream_thumbnail(&self, key: &str) -> Result<Vec<u8>> {
+        self.api.stream_thumbnail(key).await
+    }
+
     /// Downloads a file from Discord's CDN, or a picture kept on disk.
     pub async fn download(&self, url: &str, limit: usize) -> Result<Vec<u8>> {
         self.fetch(url, limit, true).await

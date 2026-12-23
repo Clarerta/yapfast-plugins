@@ -131,10 +131,14 @@ impl Application {
                 .participants
                 .iter()
                 .any(|person| !person.local && (person.person == user || person.id == user));
-        if in_active_call {
-            return vec![MenuChoice::LocalMute, MenuChoice::DisableVideo];
+        let mut choices = Vec::new();
+        if self.state.selected.as_deref() == Some(room) && self.state.dm_mention(user).is_some() {
+            choices.push(MenuChoice::Mention);
         }
-        vec![]
+        if in_active_call {
+            choices.extend([MenuChoice::LocalMute, MenuChoice::DisableVideo]);
+        }
+        choices
     }
 
     /// Where someone's menu is a Discord server member's: the server whose
@@ -487,8 +491,15 @@ impl Application {
         let writable = state
             .selected_room()
             .is_some_and(|room| state.writable(room));
-        let person = state.person(&user);
-        let (true, Some(person), false) = (writable, person, state.relation(&user) == Relation::Me)
+        let name = if state
+            .selected_room()
+            .is_some_and(|room| room.direct && room.network == Network::Discord)
+        {
+            state.dm_mention(&user)
+        } else {
+            state.person(&user).map(|p| p.name)
+        };
+        let (true, Some(name), false) = (writable, name, state.relation(&user) == Relation::Me)
         else {
             return vec![];
         };
@@ -497,7 +508,7 @@ impl Application {
             draft.push(' ');
         }
         draft.push('@');
-        draft.push_str(&person.name);
+        draft.push_str(&name);
         draft.push(' ');
         self.dispatch(Action::SetDraft(draft))
     }

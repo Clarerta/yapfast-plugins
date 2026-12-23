@@ -39,10 +39,22 @@ pub enum SoundSet {
     Glow,
     /// A recorded breathy wooden flute, shaped into a struck note.
     Flute,
+    Discord,
+    Winter,
 }
 
 impl SoundSet {
     /// In the order Settings lists them, which `layout.json` doesn't depend on.
+    pub const CHOICES: [Self; 8] = [
+        Self::NewKalimba,
+        Self::Felt,
+        Self::Marimba,
+        Self::Rhodes,
+        Self::Glow,
+        Self::Flute,
+        Self::Discord,
+        Self::Winter,
+    ];
     pub const ALL: [Self; 6] = [
         Self::NewKalimba,
         Self::Felt,
@@ -345,7 +357,9 @@ fn voice(set: SoundSet, hz: f32, time: f32, velocity: f32, fade: f32) -> f32 {
                 * decay(0.2 * longer * fade)
                 * attack(time, 0.006)
         }
-        SoundSet::NewKalimba => KALIMBA.voice(hz, time, fade),
+        SoundSet::NewKalimba | SoundSet::Discord | SoundSet::Winter => {
+            KALIMBA.voice(hz, time, fade)
+        }
         SoundSet::Flute => FLUTE.voice(hz, time, fade),
         SoundSet::Glow => {
             let longer = (440.0 / hz).powf(0.3);
@@ -409,6 +423,132 @@ const ROOM: f32 = 0.07;
 /// The loudest sounds peak at a quarter of full scale, 12 dB under, so twice
 /// the volume, the slider's 200%, reaches it.
 const PEAK: f32 = 0.25;
+#[cfg(feature = "discord")]
+fn encoded(set: SoundSet, sound: Sound) -> &'static [u8] {
+    let sound = match sound {
+        Sound::CameraOn | Sound::ActivityStart => Sound::StreamStart,
+        Sound::CameraOff => Sound::StreamStop,
+        Sound::Moved => Sound::Join,
+        sound => sound,
+    };
+    match set {
+        SoundSet::Discord => match sound {
+            // Someone joining or leaving the call.
+            Sound::Join => &include_bytes!("../../../assets/sounds/discord/user_join.mp3")[..],
+            Sound::Leave | Sound::Disconnect => {
+                &include_bytes!("../../../assets/sounds/discord/user_leave.mp3")[..]
+            }
+            Sound::Mute | Sound::PttDeactivate => {
+                &include_bytes!("../../../assets/sounds/discord/mute.mp3")[..]
+            }
+            Sound::Unmute | Sound::PttActivate => {
+                &include_bytes!("../../../assets/sounds/discord/unmute.mp3")[..]
+            }
+            Sound::Deafen => &include_bytes!("../../../assets/sounds/discord/deafen.mp3")[..],
+            Sound::Undeafen => &include_bytes!("../../../assets/sounds/discord/undeafen.mp3")[..],
+            // Discord's notification sound and its mention ping.
+            Sound::Message | Sound::CurrentChannel => {
+                &include_bytes!("../../../assets/sounds/discord/message1.mp3")[..]
+            }
+            Sound::Mention => &include_bytes!("../../../assets/sounds/discord/mention1.mp3")[..],
+            // Someone starting or stopping watching a stream, and someone
+            // starting or stopping streaming.
+            Sound::ViewerJoin => {
+                &include_bytes!("../../../assets/sounds/discord/stream_user_joined.mp3")[..]
+            }
+            Sound::ViewerLeave => {
+                &include_bytes!("../../../assets/sounds/discord/stream_user_left.mp3")[..]
+            }
+            Sound::StreamStart => {
+                &include_bytes!("../../../assets/sounds/discord/stream_started.mp3")[..]
+            }
+            Sound::StreamStop => {
+                &include_bytes!("../../../assets/sounds/discord/stream_ended.mp3")[..]
+            }
+            _ => unreachable!(),
+        },
+        SoundSet::Winter => match sound {
+            Sound::Join => {
+                &include_bytes!("../../../assets/sounds/winter/winter_user_join.mp3")[..]
+            }
+            Sound::Leave | Sound::Disconnect => {
+                &include_bytes!("../../../assets/sounds/winter/winter_user_leave.mp3")[..]
+            }
+            Sound::Mute | Sound::PttDeactivate => {
+                &include_bytes!("../../../assets/sounds/winter/winter_mute.mp3")[..]
+            }
+            Sound::Unmute | Sound::PttActivate => {
+                &include_bytes!("../../../assets/sounds/winter/winter_unmute.mp3")[..]
+            }
+            Sound::Deafen => &include_bytes!("../../../assets/sounds/winter/winter_deafen.mp3")[..],
+            Sound::Undeafen => {
+                &include_bytes!("../../../assets/sounds/winter/winter_undeafen.mp3")[..]
+            }
+            // Discord's Winter pack replaces only its voice and call sounds.
+            Sound::Message
+            | Sound::CurrentChannel
+            | Sound::Mention
+            | Sound::ViewerJoin
+            | Sound::ViewerLeave
+            | Sound::StreamStart
+            | Sound::StreamStop => encoded(SoundSet::Discord, sound),
+            _ => unreachable!(),
+        },
+        _ => unreachable!(),
+    }
+}
+pub(crate) fn decode_embedded(bytes: &[u8], seconds: f32) -> Arc<[i16]> {
+    #[cfg(feature = "discord")]
+    {
+        match crate::soundboard::decode_at_most(bytes, seconds) {
+            Ok(mut samples) => {
+                let peak = samples
+                    .iter()
+                    .map(|sample| sample.unsigned_abs())
+                    .max()
+                    .unwrap_or(0);
+                let most = (PEAK * f32::from(i16::MAX)) as u16;
+                if peak > most {
+                    let gain = f32::from(most) / f32::from(peak);
+                    for sample in &mut samples {
+                        *sample = (f32::from(*sample) * gain) as i16;
+                    }
+                }
+                samples.shrink_to_fit();
+                samples.into()
+            }
+            Err(error) => {
+                tracing::warn!(
+                    error = format!("{error:#}"),
+                    "could not decode a built-in sound"
+                );
+                Arc::from([])
+            }
+        }
+    }
+    #[cfg(not(feature = "discord"))]
+    {
+        let _ = (bytes, seconds);
+        Arc::from([])
+    }
+}
+
+#[cfg(feature = "discord")]
+fn packed(set: SoundSet, sound: Sound) -> Option<Arc<[i16]>> {
+    use std::sync::OnceLock;
+    static SAMPLES: [[OnceLock<Arc<[i16]>>; Sound::ALL.len()]; 2] =
+        [const { [const { OnceLock::new() }; Sound::ALL.len()] }; 2];
+    let index = match set {
+        SoundSet::Discord => 0,
+        SoundSet::Winter => 1,
+        _ => return None,
+    };
+    Some(
+        SAMPLES[index][sound as usize]
+            .get_or_init(|| decode_embedded(encoded(set, sound), 6.0))
+            .clone(),
+    )
+}
 
 /// `sound` in `set`, as interleaved stereo at 48 kHz peaking at [`PEAK`] less
 /// its own quieting, before any volume. It ends once 40 dB below its peak.
@@ -548,6 +688,11 @@ pub fn play(set: SoundSet, sound: Sound, volume: f32, speaker: Option<&str>) {
     let started = std::thread::Builder::new()
         .name("yapfast-sound".into())
         .spawn(move || {
+            #[cfg(feature = "discord")]
+            if let Some(samples) = packed(set, sound).filter(|s| !s.is_empty()) {
+                play_decoded(samples, volume, speaker.as_deref());
+                return;
+            }
             let samples = render(set, sound).into_iter().map(|sample| sample * volume);
             if let Err(error) = play_samples(samples, speaker.as_deref()) {
                 tracing::warn!(
@@ -709,6 +854,16 @@ fn play_samples(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(feature = "discord")]
+    fn legacy_sets_cover_new_events() {
+        for set in [SoundSet::Discord, SoundSet::Winter] {
+            for sound in Sound::ALL {
+                assert!(!packed(set, sound).unwrap().is_empty(), "{set:?} {sound:?}");
+            }
+        }
+    }
 
     #[test]
     fn sounds_are_short_quiet_and_fade_out() {

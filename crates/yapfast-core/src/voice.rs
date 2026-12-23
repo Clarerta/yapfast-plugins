@@ -312,6 +312,8 @@ pub struct State {
     /// The microphone is off, by the user's own mute or by deafening.
     pub muted: bool,
     pub deafened: bool,
+    /// Discord is told this account is deafened while it still hears.
+    pub fake_deafened: bool,
     /// Deafened with the user's own mute off: undeafening turns the
     /// microphone back on. Discord's client keeps the two apart the same
     /// way, so deafening and undeafening leaves the mute as it was.
@@ -398,6 +400,7 @@ impl Default for State {
             muted: true,
             deafened: false,
             unmute_on_undeafen: false,
+            fake_deafened: false,
             participants: vec![],
             microphones: vec![],
             speakers: vec![],
@@ -453,6 +456,7 @@ impl State {
         self.muted = true;
         self.deafened = false;
         self.unmute_on_undeafen = false;
+        self.fake_deafened = false;
         self.warning = None;
         self.sharing = None;
         self.watching.clear();
@@ -478,6 +482,9 @@ pub enum Command {
     /// Deafens with the user's own mute off, as a call joined deafened and
     /// unmuted starts: the microphone stays off until undeafened.
     DeafenUnmuted,
+    /// Turns on or off telling Discord this account is deafened, without
+    /// stopping the sound or the microphone.
+    FakeDeafen(bool),
     Devices,
     Microphone(String),
     Speaker(String),
@@ -503,7 +510,10 @@ pub enum Command {
     SwitchLive,
     StopLive,
     /// Play the soundboard sound with this id for everyone in the call.
-    Soundboard(String),
+    Soundboard {
+        id: String,
+        allow_microphone: bool,
+    },
     /// Play the soundboard sound with this id here only, to hear it first.
     PreviewSound(String),
     /// Add the soundboard sound with this id to the account's favourites,

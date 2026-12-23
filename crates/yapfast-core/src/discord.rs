@@ -33,6 +33,23 @@ use crate::{
     network::Network,
 };
 
+const PREVIEW: &str = "yapfast-stream:";
+
+/// A short-lived in-memory picture key. Never send this address to the CDN.
+pub fn stream_picture(room: &str, user: &str, minute: u64) -> Option<String> {
+    let (guild, channel) = parse_room(room)?;
+    let valid = |id: &str| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit());
+    if !valid(channel) || !valid(user) || !(guild == DM_GUILD || valid(guild)) {
+        return None;
+    }
+    let kind = if guild == DM_GUILD {
+        "call".to_owned()
+    } else {
+        format!("guild:{guild}")
+    };
+    Some(format!("{PREVIEW}{minute}:{kind}:{channel}:{user}"))
+}
+
 pub(crate) const PREFIX: &str = "discord:";
 /// Discord channels kept after closing, so going back to one shows it at
 /// once, and of each, the newest messages kept. Decoded previews use one
@@ -1805,6 +1822,35 @@ impl PictureLoads {
     }
 
     async fn fetch(&self, discord: &Discord, pending: Pending) {
+        // Use the ordinary picture queue and cancellation, but never persist
+        // a thumbnail or a signed CDN address. An empty result lasts one minute.
+        if let Some(address) = pending.url.strip_prefix(PREVIEW) {
+            let Some((_, key)) = address.split_once(':') else {
+                return;
+            };
+            let Some(_turn) = self.turns.take(&pending.batch).await else {
+                return;
+            };
+            let bytes =
+                tokio::time::timeout(Duration::from_secs(8), discord.stream_thumbnail(key)).await;
+            drop(_turn);
+            let picture = if let Ok(Ok(bytes)) = bytes {
+                let Some(decode) = self.decodes.take(&pending.batch).await else {
+                    return;
+                };
+                tokio::task::spawn_blocking(move || {
+                    let _decode = decode;
+                    chat::decode_picture(&bytes, 640, 360)
+                })
+                .await
+                .ok()
+                .flatten()
+            } else {
+                None
+            };
+            pending.show(picture.unwrap_or_default());
+            return;
+        }
         // Bound encoded data before reading the disk cache, and before
         // decoding what came, so the disk isn't read far ahead of the four
         // decoders. A picture the disk doesn't hold lets its turn go while it
@@ -2088,6 +2134,19 @@ mod tests {
     };
 
     use super::*;
+
+    #[test]
+    fn stream_pictures_use_only_discord_ids_and_expire() {
+        let guild = stream_picture("discord:12:34", "56", 7).unwrap();
+        assert_eq!(guild, "yapfast-stream:7:guild:12:34:56");
+        assert_ne!(Some(guild), stream_picture("discord:12:34", "56", 8));
+        assert_eq!(
+            stream_picture("discord:@me:34", "56", 7).unwrap(),
+            "yapfast-stream:7:call:34:56"
+        );
+        assert!(stream_picture("discord:12:34", "56/other", 7).is_none());
+        assert!(stream_picture("!room:test", "56", 7).is_none());
+    }
 
     #[test]
     fn a_frames_layers_decode_larger_than_a_decorations_still() {

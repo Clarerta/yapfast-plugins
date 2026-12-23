@@ -283,6 +283,9 @@ pub enum MenuAct {
     Delete,
     /// Delete without asking, as Shift and the hover bar's Delete do.
     DeleteNow,
+    /// Forget what the log kept: a deleted message goes, and an edited one
+    /// keeps only its current text.
+    ForgetHistory,
     Field(crate::composer::Writing, MenuEdit),
     /// The composer's + menu.
     Upload,
@@ -655,6 +658,13 @@ fn deleted_menu(
             rows.push(row(MenuAct::CopyText, "Copy text", Icon::Copy));
         }
         rows.push(row(MenuAct::CopyId, "Copy Message ID", Icon::Id));
+        if app.layout.prefs.message_log.unwrap_or(false) {
+            rows.push(row(
+                MenuAct::ForgetHistory,
+                "Forget this message",
+                Icon::History,
+            ));
+        }
         rows.push(MenuRow {
             separated: true,
             ..row(
@@ -769,6 +779,13 @@ pub fn open_menu(app: &mut App, index: usize, at: Point) -> Task<Message> {
             row(MenuAct::MarkUnread, tr("Mark Unread"), Icon::MessageCircle)
                 .shortcut(Shortcut::Char('u')),
         );
+    }
+    if message.edited && !message.edits.is_empty() {
+        rows.push(row(
+            MenuAct::ForgetHistory,
+            "Forget earlier versions",
+            Icon::History,
+        ));
     }
     let link = state.message_link(&message.item);
     if link.is_some() {
@@ -1503,6 +1520,10 @@ pub fn act(
         }
         MenuAct::DeleteNow => {
             app.client.dispatch(Action::DeleteNow(item));
+            Task::batch([app.sync(), focus])
+        }
+        MenuAct::ForgetHistory => {
+            app.client.dispatch(Action::ForgetHistory(item));
             Task::batch([app.sync(), focus])
         }
         MenuAct::Forward => {

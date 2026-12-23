@@ -26,13 +26,15 @@ use crate::{
 };
 use yapfast_core::i18n::{later, tr};
 
-pub(super) const SOUND_SETS: [&str; 6] = [
+pub(super) const SOUND_SETS: [&str; 8] = [
     later("New Kalimba"),
     later("Felt piano"),
     later("Soft marimba"),
     later("Mellow Rhodes"),
     later("Glow"),
     later("Flute"),
+    later("Discord (built-in)"),
+    later("Winter"),
 ];
 
 /// Each of Yapfast's sounds, in `Sound::ALL`'s order.
@@ -304,7 +306,7 @@ impl<'a> Page<'a> {
         let theme = look.theme;
         let voice = &self.cx.layout.voice;
         let mut sets = SOUND_SETS.to_vec();
-        let mut set = SoundSet::ALL
+        let mut set = SoundSet::CHOICES
             .iter()
             .position(|set| *set == voice.sound_set)
             .unwrap_or(0);

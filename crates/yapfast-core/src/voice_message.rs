@@ -242,7 +242,9 @@ trait Speakers {
 
 impl Speakers for Output<i16> {
     fn write(&mut self, samples: &[i16]) -> Result<()> {
-        Output::write(self, samples)
+        Output::write(self, samples)?;
+        crate::stream_audio::forward_message(samples);
+        Ok(())
     }
 
     fn latency(&self) -> Duration {

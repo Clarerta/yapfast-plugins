@@ -38,6 +38,7 @@ mod banners;
 mod bot_select;
 mod browse_channels;
 mod browser;
+mod cat;
 mod crash_dialog;
 pub use crash_dialog::show_crash_dialog;
 mod call;
@@ -355,7 +356,7 @@ pub fn run(
         .title(|w: &Window, id| w.0.title(id))
         .default_font(fonts::REGULAR)
         .style(|w, theme| w.0.window_style(theme))
-        .theme(|w: &Window, _| w.0.theme())
+        .theme(|w: &Window, id| w.0.theme_of(id))
         .scale_factor(|w, id| w.0.scale_factor(id))
         .run();
     // What the window changed last is written before Yapfast ends.

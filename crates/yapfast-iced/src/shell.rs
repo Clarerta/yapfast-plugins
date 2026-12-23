@@ -134,6 +134,8 @@ pub enum Event {
     CloseRequested(window::Id),
     Focused(window::Id, bool),
     Closed(window::Id),
+    /// The voice overlay's own: its edit mode, its frame, its raising.
+    Overlay(crate::call::overlay::Event),
     /// The window's memory is due to be given back.
     Release,
     TrayVoiceExpired,
@@ -293,8 +295,13 @@ impl App {
                 ])
             }
             Event::Focused(..) => Task::none(),
+            Event::Overlay(event) => crate::call::overlay::update(self, event),
             Event::Closed(id) => {
                 // Closed by the desktop rather than by Yapfast.
+                if crate::call::overlay::is(self, id) {
+                    crate::call::overlay::closed(self, id);
+                    return Task::none();
+                }
                 if crate::call::popout::find(self, id).is_some() {
                     crate::call::popout::closed(self, id);
                     return Task::none();
@@ -1215,8 +1222,21 @@ impl App {
         }
     }
 
+    /// The theme a window is drawn in: Yapfast's, but for the voice
+    /// overlay's, whose ground is clear.
+    pub fn theme_of(&self, id: window::Id) -> iced::Theme {
+        if crate::call::overlay::is(self, id) {
+            crate::call::overlay::theme()
+        } else {
+            self.theme()
+        }
+    }
+
     /// Each window's view: Yapfast has one.
     pub fn view_of(&self, id: window::Id) -> iced::Element<'_, Message> {
+        if crate::call::overlay::is(self, id) {
+            return crate::call::overlay::view(self);
+        }
         if crate::call::popout::find(self, id).is_some() {
             return crate::call::popout::view(self, id);
         }
@@ -1230,6 +1250,9 @@ impl App {
     /// The window's title, counting the mentions waiting, as a browser
     /// tab's does; every message in a DM counts as one.
     pub fn title(&self, id: window::Id) -> String {
+        if crate::call::overlay::is(self, id) {
+            return crate::call::overlay::title();
+        }
         // A pop-out is named by whose tile it shows, as Discord's.
         if crate::call::popout::find(self, id).is_some() {
             return crate::call::popout::title(self, id);

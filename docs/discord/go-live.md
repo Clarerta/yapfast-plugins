@@ -297,6 +297,12 @@ an audio error and keeps the video running without falling back to all applicati
 Choosing No audio stops and releases capture; choosing another source opens a
 fresh capture on the same stream connection.
 
+All applications includes voice messages played in Yapfast. The message player
+forwards its stereo output after volume and speed adjustments to the live
+share worker. The worker mixes it with application audio. The system capture
+still excludes Yapfast to keep the call and notifications out of the mix.
+No audio and single-application shares receive no forwarded messages.
+
 Yapfast remembers the choice with the stream's quality (`devices.json`, its
 `audio`), as Discord's client keeps its Share Audio switch with the resolution
 and frame rate (`soundshareEnabled` in its `ApplicationStreamingSettingsStore`).
@@ -311,7 +317,7 @@ window of its program open, shows as Unavailable application. A live stream's
 audio changes only when it's chosen.
 
 By default a shared screen carries the sound every other application plays, as Discord's
-client and Vesktop share it; Yapfast's own sound stays out, so viewers never hear
+client and Vesktop share it; Yapfast's call audio stays out, so viewers never hear
 the call echoed back (`stream_audio`, with `audio_io::others` hearing the
 applications). On Windows that means Yapfast's own process tree: another
 Discord client's call is shared, since only its own processes can be left out
@@ -433,9 +439,14 @@ policed path sends the streamer its estimate as a REMB: down to 85% of what
 the viewer received when more than 10% is lost or the one-way delay climbs
 60 ms over its lowest, and otherwise up 8% a second. Through a policer at 1 and
 2 Mbit/s the stream comes under it and the viewer gets a picture. The connection asks for a keyframe with a picture loss
-indication, at most every 500 ms. It asks on joining and keeps asking at
-that interval until the worker shows its first picture, even when the
-decoder accepts frames without producing a picture. It sends a receiver report every second
+indication, at most every 500 ms. If no whole frame reaches the decoder
+at startup or delivery stalls for three seconds, requests retry with backoff
+even in silence. After five seconds without delivery the viewer renews its
+video subscription, then at most every twenty seconds until frames return.
+For both streams and cameras, retransmissions fill known gaps only. If primary
+packets keep advancing behind the playout position for a full repair window,
+the receiver resets the sequence and frame buffers and asks for a keyframe.
+It sends a receiver report every second
 (packets lost, the highest received, and the streamer's last sender report
 echoed). A packet that comes after the frames went on without it, or a second
 time, is counted received once (the 2048 sequence numbers below the highest
@@ -606,3 +617,18 @@ and [the issue about it](https://github.com/GPUOpen-LibrariesAndSDKs/AMF/issues/
 The Stream tab gives the size Yapfast encodes, before the rounding.
 
 Wine has no AMF runtime, so there AMF fails to open and x264 encodes.
+
+## Sidebar previews
+
+Hover for 200 ms over a participant sharing their screen to see their
+Go Live thumbnail beside the row. The avatar, name and LIVE badge all work.
+Moving away hides it. The channel name keeps its usual roster. In a one-to-one
+DM the conversation row can show the recipient's stream. Hovering over a
+group DM or a camera alone never requests a thumbnail.
+
+The sidebar checks the current roster and channel access before requesting
+a thumbnail. Discord checks CONNECT on `GET /streams/{stream_key}/preview`.
+The client downloads the returned image from Discord's CDN, caps the file at
+2 MiB and decodes it to fit 640 by 360. Picture keys include the minute so
+that a later hover can retry a missing preview. This path skips disk caching
+and sends no voice join or stream watch command.

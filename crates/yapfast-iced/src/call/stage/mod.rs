@@ -1263,6 +1263,17 @@ fn call_controls(app: &App) -> Element<'_, Message> {
     };
     let mic_action = (ready && !speaking_blocked).then_some(Message::Call(Event::Mute));
     let when = |message: Message| ready.then_some(message);
+    // Discord calls only: other services are not told either way.
+    let can_fake = app.layout.prefs.plugin_fake_deafen.unwrap_or(true)
+        && voice.room.as_deref().is_some_and(|room| {
+            yapfast_core::network::Network::of(room) == yapfast_core::network::Network::Discord
+        });
+    let fake_label = if voice.fake_deafened {
+        tr("Turn off fake deafen")
+    } else {
+        tr("Fake deafen: others see you deafened, you still hear")
+    };
+
     let more = Message::Call(Event::Open(Popup::MoreOptions));
     // A gel theme's call buttons are glossy gel buttons (as asked):
     // plain at rest, lit while on, the danger gel while muted and to leave.
@@ -1331,6 +1342,18 @@ fn call_controls(app: &App) -> Element<'_, Message> {
             ) {
                 row_of = row_of.push(ctx.popup_on_right_click(button, Popup::Camera));
             }
+        }
+        if can_fake {
+            row_of = row_of.extend(gel(
+                Icon::EyeOff,
+                fake_label,
+                if voice.fake_deafened {
+                    GelTone::Lit
+                } else {
+                    GelTone::Plain
+                },
+                when(Message::Call(Event::FakeDeafen)),
+            ));
         }
         let sharing = voice.sharing.is_some();
         if (can_share(ctx) || sharing)
@@ -1459,6 +1482,19 @@ fn call_controls(app: &App) -> Element<'_, Message> {
                 when(Message::Call(Event::Camera)),
             ),
             Popup::Camera,
+        ));
+    }
+    if can_fake {
+        controls = controls.push(controls::round_button(
+            face(Icon::EyeOff),
+            fake_label,
+            if voice.fake_deafened {
+                faded(theme.live, 0.22)
+            } else {
+                theme.raised
+            },
+            theme,
+            when(Message::Call(Event::FakeDeafen)),
         ));
     }
     let sharing = voice.sharing.is_some();

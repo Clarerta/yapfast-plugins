@@ -458,6 +458,8 @@ catalog! {
     LogLevel in Developer: later("Log level"), later("How much Yapfast writes to its log."), "", "diagnostics debug";
 
     // Discord.
+    PluginDeafen in DiscordSync: later("FakeDeafen"),
+        later("Show the fake deafen button during Discord calls."), later("Fake deafen leaves your microphone unchanged."), "fake deafen";
     HiddenChannels in DiscordSync: later("Show channels you can't access"),
         later("They appear locked. Server admins hid them on purpose."), "", "";
     SyncReads in DiscordSync: later("Mark messages read on Discord"),
@@ -895,6 +897,7 @@ pub fn restore(key: Key, layout: &Layout, state: &AppState) -> Vec<Event> {
         Key::CloseToTray => back_on(prefs.close_to_tray, Pref::CloseToTray),
         Key::MultipleWindows => back_off(prefs.multiple_windows, Pref::MultipleWindows),
         Key::DeveloperMode => back_off(layout.developer_mode, Pref::DeveloperMode),
+        Key::PluginDeafen => back_on(prefs.plugin_fake_deafen, Pref::PluginDeafen),
         Key::HiddenChannels => back_off(prefs.show_hidden_channels, Pref::ShowHiddenChannels),
         Key::SyncReads => back_on(prefs.sync_discord_reads, Pref::SyncReads),
         Key::ShowIdle => back_on(prefs.show_idle, Pref::ShowIdle),

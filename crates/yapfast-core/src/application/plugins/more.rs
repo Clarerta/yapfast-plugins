@@ -838,7 +838,10 @@ impl Application {
                     );
                 }
                 let effects = self.dispatch(super::super::Action::Voice(
-                    crate::voice::Command::Soundboard(asked.sound),
+                    crate::voice::Command::Soundboard {
+                        id: asked.sound,
+                        allow_microphone: false,
+                    },
                 ));
                 (effects, HostReturn::Ok(Value::Bool(true)))
             }

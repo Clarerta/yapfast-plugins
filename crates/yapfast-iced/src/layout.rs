@@ -443,6 +443,12 @@ pub struct Prefs {
     /// Discord: channels this account can't see listed locked, reading
     /// marked on Discord, idle shown while away.
     pub show_hidden_channels: bool,
+    pub plugin_fake_deafen: Option<bool>,
+    pub plugin_soundboard: Option<bool>,
+    pub message_log: Option<bool>,
+    pub message_log_own: Option<bool>,
+    pub message_log_bots: Option<bool>,
+    pub read_all: Option<bool>,
     pub sync_discord_reads: Option<bool>,
     pub show_idle: Option<bool>,
     /// Game Activity's own games: an executable and what to show for it.
@@ -785,6 +791,16 @@ pub struct Voice {
     /// key: see [`yapfast_core::voice_modules`].
     pub voice_modules: yapfast_core::voice_modules::Modules,
     pub discord_voice_qos: bool,
+    /// The call's overlay over the game, which shows who speaks at a corner
+    /// of the screen; made as Yapfast starts, and off unless turned on.
+    pub voice_overlay: bool,
+    pub voice_overlay_corner: crate::call::overlay::Corner,
+    /// Where the overlay's window was moved to, in logical pixels from the
+    /// desktop's top left; none until it has been moved, when it sits in
+    /// its corner.
+    pub voice_overlay_pos: Option<(f32, f32)>,
+    /// Which side of the name the overlay puts the picture on.
+    pub voice_overlay_avatar: crate::call::overlay::AvatarSide,
     /// The quietest speech Discord calls send, in dBFS.
     pub input_sensitivity: Option<i32>,
     /// Push to talk, its keybind and its release delay in ms.
@@ -1021,6 +1037,7 @@ impl Layout {
             Action::SkipCallPrompt(self.skip_call_prompt),
             Action::ActivityCardsHidden(self.activity_cards_hidden),
             Action::SetPinned(self.pinned.clone()),
+            Action::MessageLog(self.prefs.message_log_settings()),
             Action::ShowHiddenChannels(self.prefs.show_hidden_channels),
             Action::SyncDiscordReads(self.prefs.sync_discord_reads.unwrap_or(true)),
             Action::ReplyPing(self.prefs.reply_ping.unwrap_or(true)),
@@ -1349,5 +1366,15 @@ pub(crate) mod tests {
         let held = Held(lock());
         HOLDING.set(true);
         held
+    }
+}
+
+impl Prefs {
+    pub fn message_log_settings(&self) -> yapfast_core::chat::MessageLogSettings {
+        yapfast_core::chat::MessageLogSettings {
+            enabled: self.message_log.unwrap_or(false),
+            ignore_own: self.message_log_own.unwrap_or(false),
+            ignore_bots: self.message_log_bots.unwrap_or(false),
+        }
     }
 }

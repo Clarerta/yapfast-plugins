@@ -49,6 +49,7 @@ mod connected_apps;
 pub(crate) mod expressions;
 mod gifs;
 mod interactions;
+mod message_log;
 mod open_channel;
 mod overwrites;
 mod own_profile;
@@ -65,6 +66,7 @@ mod stickers;
 
 pub use channels::Channels;
 pub use commands::{command, finished, live};
+pub use message_log::MessageLog;
 pub use open_channel::{Load, OpenChannel};
 
 /// Discord's message length limit without Nitro, in characters.
@@ -232,6 +234,9 @@ impl Drop for Chat {
                 yapfast_discord::cache::save_messages(&id, messages);
             }
         }
+        for (channel, entries) in self.channels.log.take_dirty() {
+            yapfast_discord::cache::save_log(&channel, entries);
+        }
     }
 }
 
@@ -309,6 +314,20 @@ impl Chat {
             return;
         }
         match command {
+            Command::Discord(DiscordCommand::MessageLog(settings)) => {
+                self.channels.set_log(settings);
+                if !settings.enabled {
+                    for channel in self
+                        .channels
+                        .open
+                        .iter_mut()
+                        .chain(&mut self.channels.aside)
+                    {
+                        render::publish(channel, &self.discord, &self.done, events);
+                    }
+                }
+                return;
+            }
             Command::Discord(DiscordCommand::Pictures(urls)) => {
                 self.pictures.fetch(&self.discord, urls, events);
                 return;
@@ -584,6 +603,9 @@ impl Chat {
         match wake {
             Wake::Snapshot(Some(snapshot)) => {
                 let online = snapshot.status == Status::Online;
+                self.channels
+                    .log
+                    .set_me(snapshot.user_id.as_deref().unwrap_or_default());
                 // Live events stop with the connection: kept channels load
                 // their latest page again when opened, and messages sent
                 // while disconnected arrive with the open one's.

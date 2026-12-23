@@ -86,6 +86,12 @@ pub enum Event {
     Dereverb(bool),
     WindowsEffects(bool),
     DiscordVoiceQos(bool),
+    /// The call's overlay over the game, and the corner it sits in.
+    VoiceOverlay(bool),
+    OverlayCorner(usize),
+    OverlayAvatar(usize),
+    /// The overlay's edit mode, to move it: ended in the overlay itself.
+    MoveOverlay,
     Noise(usize),
     Strength(usize),
     InputMode(bool),
@@ -287,6 +293,22 @@ impl Settings {
                 yapfast_core::discord_network::set_voice_priority(on);
                 crate::layout::store(&root, "discord_voice_qos", on);
             }
+            Event::VoiceOverlay(on) => {
+                voice.voice_overlay = on;
+                crate::layout::store(&root, "voice_overlay", on);
+            }
+            Event::OverlayCorner(index) => {
+                voice.voice_overlay_corner = crate::call::overlay::Corner::ALL[index.min(3)];
+                crate::layout::store(&root, "voice_overlay_corner", voice.voice_overlay_corner);
+                // A corner chosen is where it sits, not where it was moved.
+                voice.voice_overlay_pos = None;
+                crate::layout::store(&root, "voice_overlay_pos", voice.voice_overlay_pos);
+            }
+            Event::OverlayAvatar(index) => {
+                voice.voice_overlay_avatar = crate::call::overlay::AvatarSide::ALL[index.min(2)];
+                crate::layout::store(&root, "voice_overlay_avatar", voice.voice_overlay_avatar);
+            }
+            Event::MoveOverlay => cx.request(Request::EditOverlay(true)),
             Event::WindowsEffects(on) => {
                 voice.windows_microphone_effects = on;
                 yapfast_core::set_windows_effects(on);
@@ -429,9 +451,60 @@ impl<'a> Page<'a> {
                 .into_iter()
                 .chain(self.input_card())
                 .chain(self.processing_card())
+                .chain(self.overlay_settings())
                 .chain(self.video_card())
                 .chain(self.advanced_voice_card()),
         )
+    }
+
+    fn overlay_settings(self) -> Vec<Element<'a, Message>> {
+        use crate::{controls::choices, form::switch};
+        let theme = self.cx.look.theme;
+        let voice = &self.cx.layout.voice;
+        let mut parts = Vec::new();
+        let overlay = voice.voice_overlay;
+        parts.push(
+            switch(
+                "Show who's speaking over your game",
+                overlay,
+                Some(voice_message(Event::VoiceOverlay(!overlay))),
+            )
+            .description("A small overlay in a corner of the screen with the picture and name of everyone speaking in your call, as Discord's. It shows over games in a window or in borderless full screen, not over true full screen. It opens with a call and closes when the call ends.")
+            .view(self.cx.look),
+        );
+        if overlay {
+            parts.push(form::group([
+                form::heading(theme, "OVERLAY CORNER"),
+                choices(
+                    theme,
+                    &["Top left", "Top right", "Bottom left", "Bottom right"],
+                    voice.voice_overlay_corner.index(),
+                    |index| voice_message(Event::OverlayCorner(index)),
+                ),
+            ]));
+            parts.push(form::group([
+                form::heading(theme, "OVERLAY PICTURE"),
+                choices(
+                    theme,
+                    &[
+                        "Towards the screen edge",
+                        "Left of the name",
+                        "Right of the name",
+                    ],
+                    voice.voice_overlay_avatar.index(),
+                    |index| voice_message(Event::OverlayAvatar(index)),
+                ),
+            ]));
+            parts.push(form::buttons([action(
+                theme,
+                "Move overlay",
+                Kind::Ghost,
+                Some(voice_message(Event::MoveOverlay)),
+            )
+            .small()
+            .into()]));
+        }
+        parts
     }
 
     /// A device's dropdown, greyed without one to choose.

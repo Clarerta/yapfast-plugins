@@ -122,6 +122,10 @@ pub enum Pref {
     MultipleWindows(bool),
     LogLevel(yapfast_core::logging::LogLevel),
     DeveloperMode(bool),
+    MessageLog(bool),
+    PluginSoundboard(bool),
+    ReadAll(bool),
+    PluginDeafen(bool),
     ShowHiddenChannels(bool),
     SyncReads(bool),
     ShowIdle(bool),
@@ -426,7 +430,7 @@ impl Settings {
                 let voice = &mut cx.layout.voice;
                 // Discord's sounds come after the instruments, whose choice
                 // stays for when they're removed.
-                let set = SoundSet::ALL.get(index).copied();
+                let set = SoundSet::CHOICES.get(index).copied();
                 voice.sound_set = set.unwrap_or(voice.sound_set);
                 voice.discord_sounds = set.is_none();
                 voice.apply_rings();
@@ -498,6 +502,31 @@ impl Settings {
             Pref::DeveloperMode(on) => {
                 cx.layout.developer_mode = on;
                 cx.keep("developer_mode", on);
+            }
+            Pref::MessageLog(on) => {
+                prefs.message_log = Some(on);
+                let settings = prefs.message_log_settings();
+                cx.keep("message_log", on);
+                cx.dispatch(Action::MessageLog(settings));
+            }
+            Pref::PluginSoundboard(on) => {
+                prefs.plugin_soundboard = Some(on);
+
+                cx.keep("plugin_soundboard", on);
+            }
+            Pref::ReadAll(on) => {
+                prefs.read_all = Some(on);
+
+                cx.keep("read_all", on);
+            }
+            Pref::PluginDeafen(on) => {
+                prefs.plugin_fake_deafen = Some(on);
+                cx.keep("plugin_fake_deafen", on);
+                if !on && cx.state().voice.fake_deafened {
+                    cx.dispatch(Action::Voice(yapfast_core::voice::Command::FakeDeafen(
+                        false,
+                    )));
+                }
             }
             Pref::ShowHiddenChannels(on) => {
                 prefs.show_hidden_channels = on;

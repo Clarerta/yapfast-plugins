@@ -336,6 +336,8 @@ pub enum Control {
         resolution: Resolution,
         fps: u32,
     },
+    /// Played message audio in native 48 kHz stereo i16 pairs.
+    VoiceMessage(#[serde(with = "base64_pixels")] Vec<u8>),
     /// Play a watched stream's sound, or not, as being deafened changes.
     Hear(bool),
     /// Play a watched stream's or a video's sound this loud.
@@ -497,6 +499,8 @@ fn serve(mut input: Box<dyn BufRead + Send>, report: &mut dyn FnMut(Report)) {
     let stop = Arc::new(AtomicBool::new(false));
     let stopper = stop.clone();
     let (controls, received) = channel::channel();
+    let messages = stream_audio::Messages::default();
+    let incoming = messages.clone();
     // Reading stdin blocks, so a thread waits for controls, the stop line or the end.
     std::thread::spawn(move || {
         for line in input.lines() {
@@ -505,6 +509,7 @@ fn serve(mut input: Box<dyn BufRead + Send>, report: &mut dyn FnMut(Report)) {
                 break;
             }
             match serde_json::from_str::<Control>(&line) {
+                Ok(Control::VoiceMessage(bytes)) => incoming.push(&bytes),
                 Ok(control) => {
                     let _ = controls.send(control);
                 }
@@ -529,6 +534,7 @@ fn serve(mut input: Box<dyn BufRead + Send>, report: &mut dyn FnMut(Report)) {
         } => {
             let fps = share_fps(fps);
             let sink = Sink {
+                messages,
                 writer: Writer::open(&frames)?,
                 controls: received,
                 server: None,
@@ -622,6 +628,7 @@ fn serve(mut input: Box<dyn BufRead + Send>, report: &mut dyn FnMut(Report)) {
 /// Where each frame goes: the UI's preview, then Discord once the stream
 /// has a server.
 struct Sink {
+    messages: stream_audio::Messages,
     writer: Writer,
     controls: channel::Receiver<Control>,
     /// The server to send to from the next frame, which gives the stream its size.
@@ -781,7 +788,7 @@ impl Sink {
             let (offers, encoder) = self.offers(width, height)?;
             let sender = StreamSender::start(server, width, height, self.fps, offers)?;
             let sound = if self.sound != StreamAudio::Off {
-                stream_audio::Capture::start(sender.sound(), self.sound.clone())
+                stream_audio::Capture::start(sender.sound(), self.sound.clone(), &self.messages)
                     .inspect_err(|error| {
                         self.audio_error = Some(format!("Could not share stream audio: {error:#}"));
                         tracing::warn!(error = format!("{error:#}"), "sharing without sound");
@@ -961,12 +968,16 @@ impl Sink {
                         // Stop capture and discard its buffered samples before switching.
                         video.sound = None;
                         if audio != StreamAudio::Off {
-                            video.sound = stream_audio::Capture::start(video.sender.sound(), audio)
-                                .inspect_err(|error| {
-                                    self.audio_error =
-                                        Some(format!("Could not share stream audio: {error:#}"));
-                                })
-                                .ok();
+                            video.sound = stream_audio::Capture::start(
+                                video.sender.sound(),
+                                audio,
+                                &self.messages,
+                            )
+                            .inspect_err(|error| {
+                                self.audio_error =
+                                    Some(format!("Could not share stream audio: {error:#}"));
+                            })
+                            .ok();
                         }
                     }
                 }
@@ -1123,6 +1134,7 @@ fn watch(
     // For the Stream tab: what had come in at the last report, and the
     // pictures decoded and their size since.
     let mut measured = (Instant::now(), ReceivedSoFar::default());
+    let mut no_picture = None::<Instant>;
     let (mut decoded, mut size) = (0u32, (0, 0));
     while !stop.load(Ordering::Relaxed) {
         while let Ok(control) = sound.controls.try_recv() {
@@ -1201,10 +1213,17 @@ fn watch(
         let picture = match decoder.decode(&frame.data) {
             Ok(Some(picture)) => {
                 decoded += 1;
+                no_picture = None;
                 size = (picture.width, picture.height);
                 picture
             }
-            Ok(None) => continue,
+            Ok(None) => {
+                if no_picture.get_or_insert_with(Instant::now).elapsed() >= Duration::from_secs(2) {
+                    receiver.request_keyframe();
+                    no_picture = None;
+                }
+                continue;
+            }
             Err(error) => {
                 failures += 1;
                 // The first of a run, and then now and again.
@@ -2392,6 +2411,7 @@ mod tests {
         let frames = Frames::create(PREVIEW_WIDTH, PREVIEW_HEIGHT).unwrap();
         let (_controls, received) = channel::channel();
         let mut sink = Sink {
+            messages: Default::default(),
             writer: Writer::open(&frames.path().unwrap()).unwrap(),
             controls: received,
             server: None,
@@ -2431,6 +2451,7 @@ mod tests {
         let frames = Frames::create(PREVIEW_WIDTH, PREVIEW_HEIGHT).unwrap();
         let (_controls, received) = channel::channel();
         let mut sink = Sink {
+            messages: Default::default(),
             writer: Writer::open(&frames.path().unwrap()).unwrap(),
             controls: received,
             server: None,
@@ -2507,6 +2528,7 @@ mod tests {
         let frames = Frames::create(PREVIEW_WIDTH, PREVIEW_HEIGHT).unwrap();
         let (_controls, received) = channel::channel();
         let mut sink = Sink {
+            messages: Default::default(),
             writer: Writer::open(&frames.path().unwrap()).unwrap(),
             controls: received,
             server: None,
@@ -2555,6 +2577,7 @@ mod tests {
         let frames = Frames::create(PREVIEW_WIDTH, PREVIEW_HEIGHT).unwrap();
         let (controls, received) = channel::channel();
         let mut sink = Sink {
+            messages: Default::default(),
             writer: Writer::open(&frames.path().unwrap()).unwrap(),
             controls: received,
             server: None,
@@ -2597,6 +2620,7 @@ mod tests {
         let frames = Frames::create(PREVIEW_WIDTH, PREVIEW_HEIGHT).unwrap();
         let (controls, received) = channel::channel();
         let mut sink = Sink {
+            messages: Default::default(),
             writer: Writer::open(&frames.path().unwrap()).unwrap(),
             controls: received,
             server: None,
@@ -2631,6 +2655,7 @@ mod tests {
         frames.set_preview_paused(true);
         let (_controls, received) = channel::channel();
         let mut sink = Sink {
+            messages: Default::default(),
             writer: Writer::open(&frames.path().unwrap()).unwrap(),
             controls: received,
             server: None,
@@ -2684,6 +2709,16 @@ mod tests {
             Some((PREVIEW_WIDTH, PREVIEW_HEIGHT)),
         );
         assert_eq!(sink.thumbnail, None, "the next one comes minutes later");
+    }
+
+    #[test]
+    fn message_audio_round_trips_on_the_worker_pipe() {
+        let bytes = vec![0, 255, 1, 128];
+        let line = serde_json::to_string(&Control::VoiceMessage(bytes.clone())).unwrap();
+        let Control::VoiceMessage(decoded) = serde_json::from_str(&line).unwrap() else {
+            unreachable!()
+        };
+        assert_eq!(decoded, bytes);
     }
 
     #[test]

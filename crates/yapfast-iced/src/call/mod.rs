@@ -12,6 +12,7 @@
 //!   ringing elsewhere, and the question before switching calls;
 //! - `corner.rs`, the stream or camera kept in a corner while the call is
 //!   off screen, and the large tile full screen;
+//! - `overlay.rs`, who's speaking, over the game, in a window of its own;
 //! - `popout.rs`, a tile popped out into a window of its own.
 //!
 //! The tiles are the kit's [`crate::tile`]; a frame is drawn by
@@ -21,6 +22,7 @@ pub mod corner;
 pub mod details;
 pub mod dm;
 pub mod dock;
+pub mod overlay;
 pub mod popout;
 pub(crate) mod popups;
 pub mod stage;
@@ -175,6 +177,12 @@ pub struct Call {
     pub screen: Option<(iced::window::Id, bool)>,
     /// The tiles popped out, each in a window of its own.
     pub popouts: Vec<popout::Popout>,
+    /// The voice overlay's window over the game, the corner it draws from,
+    /// and whether it is being moved.
+    pub overlay: Option<overlay::State>,
+    /// Who spoke in the overlay and when they last did, in the order they
+    /// began: the overlay keeps each in place while they talk.
+    pub overlay_order: std::cell::RefCell<Vec<(String, std::time::Instant)>>,
 }
 
 /// The corner picture's grip held: where the pointer took it, and how wide
@@ -210,6 +218,7 @@ pub enum Event {
     SetRegion(String, String),
     Mute,
     Deafen,
+    FakeDeafen,
     Camera,
     /// The dock's noise suppression, off or back on.
     Noise,
@@ -356,6 +365,10 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             return call_sync(app);
         }
         Event::Mute => Action::Voice(Command::Mute(!voice.muted)),
+        Event::FakeDeafen if app.layout.prefs.plugin_fake_deafen.unwrap_or(true) => {
+            Action::Voice(Command::FakeDeafen(!voice.fake_deafened))
+        }
+        Event::FakeDeafen => return Task::none(),
         Event::Deafen => Action::Voice(Command::Deafen(!voice.deafened)),
         // A click while the camera starts cancels it.
         Event::Camera => Action::Voice(Command::Video(
@@ -494,7 +507,10 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             choose_suppressor(app, suppressor);
             return Task::none();
         }
-        Event::Play(sound) => Action::Voice(Command::Soundboard(sound)),
+        Event::Play(sound) => Action::Voice(Command::Soundboard {
+            id: sound,
+            allow_microphone: app.layout.prefs.plugin_soundboard.unwrap_or(false),
+        }),
         Event::Preview(sound) => Action::Voice(Command::PreviewSound(sound)),
         Event::Favorite(sound, on) => Action::Voice(Command::FavoriteSound(sound, on)),
         Event::Volume(kind, value, done) => {

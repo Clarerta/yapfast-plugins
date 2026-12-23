@@ -45,6 +45,24 @@ pub fn set_sound_set(set: SoundSet) {
 }
 
 /// One repetition of a tone on `set`'s instrument, stereo at 48 kHz.
+fn encoded(set: SoundSet, tone: Tone) -> &'static [u8] {
+    match (set, tone) {
+        (SoundSet::Discord, Tone::Incoming) => {
+            &include_bytes!("../../../assets/sounds/discord/call_ringing.mp3")[..]
+        }
+        (SoundSet::Discord, Tone::Outgoing) => {
+            &include_bytes!("../../../assets/sounds/discord/call_calling.mp3")[..]
+        }
+        (SoundSet::Winter, Tone::Incoming) => {
+            &include_bytes!("../../../assets/sounds/winter/winter_call_ringing.mp3")[..]
+        }
+        (SoundSet::Winter, Tone::Outgoing) => {
+            &include_bytes!("../../../assets/sounds/winter/winter_call_calling.mp3")[..]
+        }
+        _ => unreachable!(),
+    }
+}
+
 fn pattern(set: SoundSet, tone: Tone) -> Arc<[i16]> {
     sounds::render_ring(set, tone)
         .into_iter()
@@ -123,6 +141,12 @@ fn repetition(tone: Tone) -> (Arc<[i16]>, usize) {
         return (samples, 0);
     }
     let set = SET.read().map(|set| *set).unwrap_or_default();
+    if matches!(set, SoundSet::Discord | SoundSet::Winter) {
+        let samples = sounds::decode_embedded(encoded(set, tone), 30.0);
+        if !samples.is_empty() {
+            return (samples, 0);
+        }
+    }
     padded(pattern(set, tone))
 }
 

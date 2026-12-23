@@ -36,6 +36,7 @@ pub struct Ctx<'a> {
     pub pace: crate::themes::Pace,
     /// The account's card, as the rail's foot shows it.
     pub account: &'a Account,
+    pub cat: Option<&'a crate::cat::Show>,
     /// Which build this is.
     pub build: &'a Build,
     /// The changes plugins make to the window, while any does.
@@ -197,6 +198,8 @@ pub enum Request {
     /// What the desktop says of reduced motion is read again, for
     /// Accessibility's Sync with computer setting.
     ReadSystemMotion,
+    /// The voice overlay's edit mode, where it is moved, on or off.
+    EditOverlay(bool),
 }
 
 /// Where the keys go.

@@ -469,7 +469,11 @@ up to 48 waiting, as a repaired gap hands on a second's frames at once,
 which keeps an FFmpeg H264 or libvpx VP8 decoder on one thread for each
 camera in sight, and writes each picture straight into the tile's feed at the
 tile's size. A tile that leaves the screen loses its decoder within a second,
-and its buffers at once; a new decoder starts from a keyframe. The others'
+and its buffers at once. A new decoder starts from a keyframe. A visible
+camera asks for one even before the first packet arrives. Until a picture
+decodes, it retries with backoff and refreshes the subscription after five
+seconds, then at most once per twenty seconds per stalled camera. Resizing
+a tile or announcing another camera preserves frames in progress. The others'
 voice states say `self_video`, which marks them with a camera in the channel
 list and gives their tile a feed.
 

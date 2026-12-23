@@ -711,6 +711,23 @@ fn channels_go_to_disk_once_they_change() {
 }
 
 #[test]
+fn a_forgotten_deleted_message_goes_and_a_late_page_cant_bring_it_back() {
+    let mut open = OpenChannel::new("discord:10:11").unwrap();
+    open.keep_deleted = true;
+    open.loaded(Load::Latest, shown(page(1..=3)));
+    assert!(open.live(&Live::Deleted {
+        channel: "11".into(),
+        id: "2".into()
+    }));
+    assert!(open.message(2).is_some());
+    assert!(open.forget(2));
+    assert!(open.message(2).is_none());
+    // A page asked for before the deletion can't bring it back.
+    open.loaded(Load::Earlier, shown(page(1..=2)));
+    assert!(open.message(2).is_none());
+}
+
+#[test]
 fn an_answer_only_this_account_sees_stays_off_disk_and_goes_when_dismissed() {
     let mut open = OpenChannel::new("discord:10:11").unwrap();
     open.loaded(Load::Latest, shown(page(1..=3)));

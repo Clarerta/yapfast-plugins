@@ -10538,3 +10538,139 @@ msgstr ""
 msgctxt "window look"
 msgid "Clear"
 msgstr ""
+
+#: crates/yapfast-iced/src/settings/pages/sounds.rs
+msgid "Discord (built-in)"
+msgstr ""
+
+#: crates/yapfast-iced/src/settings/pages/sounds.rs
+msgid "Winter"
+msgstr ""
+
+#: crates/yapfast-iced/src/sidebar/previews.rs
+msgid "Loading preview..."
+msgstr ""
+
+#: crates/yapfast-iced/src/call/popups/share.rs
+msgid "Includes voice messages, excludes calls"
+msgstr ""
+
+#: crates/yapfast-iced/src/call/stage/mod.rs
+msgid "Turn off fake deafen"
+msgstr ""
+
+#: crates/yapfast-iced/src/call/stage/mod.rs
+msgid "Fake deafen: others see you deafened, you still hear"
+msgstr ""
+
+#: crates/yapfast-iced/src/settings/catalog.rs
+msgid "FakeDeafen"
+msgstr ""
+
+#: crates/yapfast-iced/src/settings/catalog.rs
+msgid "Show the fake deafen button during Discord calls."
+msgstr ""
+
+#: crates/yapfast-iced/src/settings/catalog.rs
+msgid "Fake deafen leaves your microphone unchanged."
+msgstr ""
+
+#: crates/yapfast-iced/src/settings/pages/plugins.rs
+msgid "Our plugins"
+msgstr ""
+
+#: crates/yapfast-iced/src/settings/pages/plugins.rs
+msgid "From a URL"
+msgstr ""
+
+#: crates/yapfast-iced/src/settings/pages/plugins.rs
+msgid "From another client"
+msgstr ""
+
+#: crates/yapfast-iced/src/settings/pages/plugins.rs
+msgid "Search our plugins"
+msgstr ""
+
+#: crates/yapfast-iced/src/settings/pages/plugins.rs
+msgid "No matching plugins"
+msgstr ""
+
+#: crates/yapfast-iced/src/settings/pages/plugins.rs
+msgid "Read all"
+msgstr ""
+
+#: crates/yapfast-iced/src/settings/pages/plugins.rs
+msgid "(deleted)"
+msgstr ""
+
+#: crates/yapfast-iced/src/settings/pages/plugins.rs
+msgid "Search installed plugins"
+msgstr ""
+
+#: crates/yapfast-iced/src/settings/pages/plugins.rs
+msgid "No plugins are listed yet."
+msgstr ""
+
+#: crates/yapfast-iced/src/settings/pages/plugins.rs
+msgid "No plugin in the marketplace matches."
+msgstr ""
+
+#: crates/yapfast-iced/src/settings/pages/plugins.rs
+msgid "Fetch"
+msgstr ""
+
+#: crates/yapfast-iced/src/settings/pages/plugins.rs
+msgid "Memory budget"
+msgstr ""
+
+#: crates/yapfast-iced/src/settings/pages/plugins.rs
+msgid "Idle eviction"
+msgstr ""
+
+#: crates/yapfast-iced/src/settings/pages/plugins.rs
+msgid "Heavy on the processor"
+msgstr ""
+
+#: crates/yapfast-iced/src/settings/pages/plugins.rs
+msgid "Heavy on memory"
+msgstr ""
+
+#: crates/yapfast-iced/src/settings/pages/plugins.rs
+msgid "LOCAL PLUGINS"
+msgstr ""
+
+#: crates/yapfast-iced/src/settings/pages/plugins.rs
+msgid "Install a plugin"
+msgstr ""
+
+#: crates/yapfast-iced/src/settings/pages/plugins.rs
+msgid "Load development folder"
+msgstr ""
+
+#: crates/yapfast-iced/src/settings/pages/plugins.rs
+msgid "Plugin rows in a menu"
+msgstr ""
+
+#: crates/yapfast-iced/src/settings/pages/plugins.rs
+msgid "Toasts at once"
+msgstr ""
+
+#: crates/yapfast-iced/src/settings/pages/plugins.rs
+msgid "Each toast stays"
+msgstr ""
+
+#: crates/yapfast-iced/src/settings/pages/plugins.rs
+msgid "The most plugins may hold together; the least recently used idle one goes first."
+msgstr ""
+
+#: crates/yapfast-iced/src/settings/pages/plugins.rs
+msgid "How long a plugin may go without a call before it is put away until it's needed."
+msgstr ""
+
+#: crates/yapfast-iced/src/settings/pages/plugins.rs
+msgid "No external plugins installed. Built-ins are on the Our plugins tab."
+msgstr ""
+
+#: crates/yapfast-iced/src/settings/pages/plugins.rs
+msgid "Paste a Git URL to review the plugin before installation."
+msgstr ""

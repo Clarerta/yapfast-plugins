@@ -2331,6 +2331,17 @@ pub struct ForwardOrigin {
     pub timestamp: u64,
 }
 
+/// An earlier version of a message's text, kept by the message log.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MessageEdit {
+    /// The text as it was, with mentions as names.
+    pub body: String,
+    /// When the edit replaced it, in seconds since the Unix epoch.
+    pub timestamp: u64,
+    /// That moment as the clock shows it.
+    pub time: String,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ChatMessage {
     /// Stable row key across the local echo and its remote event.
@@ -2398,6 +2409,9 @@ pub struct ChatMessage {
     pub own: bool,
     pub edited: bool,
     pub deleted: bool,
+    /// Earlier versions of its text the log kept, oldest first, shown when
+    /// `(edited)` is clicked.
+    pub edits: Vec<MessageEdit>,
     /// From someone this account blocked: it shows collapsed until asked for.
     pub blocked: bool,
     /// From someone this account ignored: it shows collapsed until revealed.
@@ -3462,9 +3476,40 @@ pub struct ArrangedEntry {
     pub servers: Vec<String>,
 }
 
+/// What the message log keeps, as Settings chose.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MessageLogSettings {
+    /// Deleted messages stay marked, and edits keep their earlier versions.
+    pub enabled: bool,
+    /// Leave this account's own messages out.
+    pub ignore_own: bool,
+    /// Leave bots' and webhooks' messages out.
+    pub ignore_bots: bool,
+}
+
+impl Default for MessageLogSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            ignore_own: false,
+            ignore_bots: false,
+        }
+    }
+}
+
 /// Commands only the linked Discord account carries out.
 #[derive(Clone)]
 pub enum DiscordCommand {
+    /// The message log's settings changed: whether deleted messages stay
+    /// marked and edits keep their earlier versions, and whose messages count.
+    MessageLog(MessageLogSettings),
+    /// Forget what the log kept of `order` in `room`: a deleted message goes
+    /// from the timeline and the log, and an edited one keeps only its
+    /// current text.
+    ForgetHistory {
+        room: String,
+        order: u64,
+    },
     /// Says which rows of the open channel's member list are in view,
     /// `first` to `last` of its [`MemberRows`], so Discord sends those and
     /// the rows near them.

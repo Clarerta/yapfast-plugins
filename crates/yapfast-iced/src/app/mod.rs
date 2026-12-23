@@ -165,6 +165,7 @@ pub struct App {
     /// whom the timeline tags OP.
     pub post_author: Option<String>,
     /// The account's card, and whether the pointer is on its names.
+    pub cat: crate::cat::Cat,
     pub account: crate::account::Account,
     pub account_pointed: bool,
     /// The composer, the edit in its row and the suggestions over them.
@@ -440,6 +441,7 @@ impl App {
             server: false,
             in_server: false,
             post_author: None,
+            cat: Default::default(),
             account: Default::default(),
             account_pointed: false,
             composer: Default::default(),
@@ -668,7 +670,12 @@ impl App {
         #[cfg(feature = "plugins")]
         crate::menus::keep_plugin_rows(&self.layout);
         let task = self.handle_message(message);
-        let task = Task::batch([task, self.settle(), crate::call::fit_screen(self)]);
+        let task = Task::batch([
+            task,
+            self.settle(),
+            crate::call::fit_screen(self),
+            crate::call::overlay::follow(self),
+        ]);
         // A protected screen opened or closed: the theme shown follows.
         #[cfg(feature = "plugins")]
         if self.looks.dressed.is_some() {

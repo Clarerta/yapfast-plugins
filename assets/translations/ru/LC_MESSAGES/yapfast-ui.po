@@ -10570,3 +10570,139 @@ msgstr "среда"
 msgctxt "window look"
 msgid "Clear"
 msgstr "Прозрачное"
+
+#: crates/yapfast-iced/src/settings/pages/sounds.rs
+msgid "Discord (built-in)"
+msgstr "Discord (встроенные звуки)"
+
+#: crates/yapfast-iced/src/settings/pages/sounds.rs
+msgid "Winter"
+msgstr "Зима"
+
+#: crates/yapfast-iced/src/sidebar/previews.rs
+msgid "Loading preview..."
+msgstr "Загрузка предпросмотра…"
+
+#: crates/yapfast-iced/src/call/popups/share.rs
+msgid "Includes voice messages, excludes calls"
+msgstr "Зрители слышат голосовые сообщения, но не звонки"
+
+#: crates/yapfast-iced/src/call/stage/mod.rs
+msgid "Turn off fake deafen"
+msgstr "Выключить имитацию отключения звука"
+
+#: crates/yapfast-iced/src/call/stage/mod.rs
+msgid "Fake deafen: others see you deafened, you still hear"
+msgstr "Другие видят, что звук отключён, а вы по-прежнему слышите звонок"
+
+#: crates/yapfast-iced/src/settings/catalog.rs
+msgid "FakeDeafen"
+msgstr "FakeDeafen"
+
+#: crates/yapfast-iced/src/settings/catalog.rs
+msgid "Show the fake deafen button during Discord calls."
+msgstr "Показывать кнопку FakeDeafen во время звонков в Discord."
+
+#: crates/yapfast-iced/src/settings/catalog.rs
+msgid "Fake deafen leaves your microphone unchanged."
+msgstr "FakeDeafen не меняет состояние микрофона."
+
+#: crates/yapfast-iced/src/settings/pages/plugins.rs
+msgid "Our plugins"
+msgstr "Наши плагины"
+
+#: crates/yapfast-iced/src/settings/pages/plugins.rs
+msgid "From a URL"
+msgstr "По ссылке"
+
+#: crates/yapfast-iced/src/settings/pages/plugins.rs
+msgid "From another client"
+msgstr "Из другого клиента"
+
+#: crates/yapfast-iced/src/settings/pages/plugins.rs
+msgid "Search our plugins"
+msgstr "Поиск по названию"
+
+#: crates/yapfast-iced/src/settings/pages/plugins.rs
+msgid "No matching plugins"
+msgstr "Ничего не найдено"
+
+#: crates/yapfast-iced/src/settings/pages/plugins.rs
+msgid "Read all"
+msgstr "Прочитать всё"
+
+#: crates/yapfast-iced/src/settings/pages/plugins.rs
+msgid "(deleted)"
+msgstr "(удалено)"
+
+#: crates/yapfast-iced/src/settings/pages/plugins.rs
+msgid "Search installed plugins"
+msgstr "Поиск установленных плагинов"
+
+#: crates/yapfast-iced/src/settings/pages/plugins.rs
+msgid "No plugins are listed yet."
+msgstr "В каталоге пока нет плагинов."
+
+#: crates/yapfast-iced/src/settings/pages/plugins.rs
+msgid "No plugin in the marketplace matches."
+msgstr "В каталоге ничего не найдено."
+
+#: crates/yapfast-iced/src/settings/pages/plugins.rs
+msgid "Fetch"
+msgstr "Загрузить"
+
+#: crates/yapfast-iced/src/settings/pages/plugins.rs
+msgid "Memory budget"
+msgstr "Лимит памяти"
+
+#: crates/yapfast-iced/src/settings/pages/plugins.rs
+msgid "Idle eviction"
+msgstr "Выгрузка при бездействии"
+
+#: crates/yapfast-iced/src/settings/pages/plugins.rs
+msgid "Heavy on the processor"
+msgstr "Высокая нагрузка на процессор"
+
+#: crates/yapfast-iced/src/settings/pages/plugins.rs
+msgid "Heavy on memory"
+msgstr "Большой расход памяти"
+
+#: crates/yapfast-iced/src/settings/pages/plugins.rs
+msgid "LOCAL PLUGINS"
+msgstr "ЛОКАЛЬНЫЕ ПЛАГИНЫ"
+
+#: crates/yapfast-iced/src/settings/pages/plugins.rs
+msgid "Install a plugin"
+msgstr "Установить плагин"
+
+#: crates/yapfast-iced/src/settings/pages/plugins.rs
+msgid "Load development folder"
+msgstr "Загрузить папку разработки"
+
+#: crates/yapfast-iced/src/settings/pages/plugins.rs
+msgid "Plugin rows in a menu"
+msgstr "Пункты плагинов в меню"
+
+#: crates/yapfast-iced/src/settings/pages/plugins.rs
+msgid "Toasts at once"
+msgstr "Уведомлений одновременно"
+
+#: crates/yapfast-iced/src/settings/pages/plugins.rs
+msgid "Each toast stays"
+msgstr "Длительность уведомления"
+
+#: crates/yapfast-iced/src/settings/pages/plugins.rs
+msgid "The most plugins may hold together; the least recently used idle one goes first."
+msgstr "Общий объём памяти для плагинов. Первыми выгружаются те, которыми давно не пользовались."
+
+#: crates/yapfast-iced/src/settings/pages/plugins.rs
+msgid "How long a plugin may go without a call before it is put away until it's needed."
+msgstr "Через какое время неиспользуемый плагин выгружается до следующего обращения."
+
+#: crates/yapfast-iced/src/settings/pages/plugins.rs
+msgid "No external plugins installed. Built-ins are on the Our plugins tab."
+msgstr "Сторонних плагинов пока нет. Встроенные доступны на вкладке «Наши плагины»."
+
+#: crates/yapfast-iced/src/settings/pages/plugins.rs
+msgid "Paste a Git URL to review the plugin before installation."
+msgstr "Вставьте ссылку на Git-репозиторий, чтобы проверить плагин перед установкой."

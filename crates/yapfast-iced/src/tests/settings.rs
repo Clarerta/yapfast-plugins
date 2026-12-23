@@ -234,7 +234,12 @@ fn discords_sounds_download_for_every_sound_and_go_again() {
     let plays = |app: &App, sound| {
         let file = app.layout.voice.custom_file(sound)?;
         let folder = folder.path().join("custom-sounds");
-        Some(file.strip_prefix(folder).unwrap().to_str()?.to_owned())
+        Some(
+            file.strip_prefix(folder)
+                .unwrap()
+                .to_str()?
+                .replace(std::path::MAIN_SEPARATOR, "/"),
+        )
     };
     for sound in Sound::ALL {
         let file = format!("discord/{}.pcm", SoundSlot::of_sound(sound).name());
@@ -3411,4 +3416,52 @@ fn themes_settings_are_found_and_reset_like_the_others() {
     });
     assert!(!app.layout.theme_transitions);
     assert_eq!(stored(&folder)["theme_transitions"], false);
+}
+
+#[cfg(feature = "plugins")]
+#[test]
+fn builtin_plugins_have_search_switches_and_persistent_choices() {
+    use crate::settings::{PluginEvent, PluginTab, Pref};
+    let (mut app, folder) = preview();
+    open(&mut app, Section::Plugins);
+    let _ = app.update(crate::app::settings(Event::Plugin(PluginEvent::Tab(
+        PluginTab::Builtin,
+    ))));
+    for name in [
+        "MessageLogger",
+        "FakeDeafen",
+        "ShowHiddenChannels",
+        "Soundboard",
+        "Voice Overlay",
+        "ReadAll",
+    ] {
+        assert!(present(&app, name), "{name}");
+    }
+    for name in [
+        "StreamPreview",
+        "CatAvatar",
+        "Mention",
+        "ANSI Colors",
+        "Discord Sounds",
+        "Winter Sounds",
+    ] {
+        assert!(!present(&app, name), "{name}");
+    }
+    let _ = app.update(crate::app::settings(Event::Plugin(
+        PluginEvent::SearchBuiltin("  rEaDa ".into()),
+    )));
+    assert!(present(&app, "ReadAll"));
+    assert!(!present(&app, "FakeDeafen"));
+    for pref in [
+        Pref::PluginSoundboard(true),
+        Pref::MessageLog(true),
+        Pref::ReadAll(false),
+    ] {
+        let _ = app.update(crate::app::settings(Event::Pref(pref)));
+    }
+    assert!(app.client.state().message_log.enabled);
+    let saved = stored(&folder);
+    assert_eq!(saved["read_all"], false);
+    assert_eq!(saved["plugin_soundboard"], true);
+    assert_eq!(saved["message_log"], true);
 }

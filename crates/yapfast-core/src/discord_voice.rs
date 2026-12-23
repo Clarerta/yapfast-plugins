@@ -20,7 +20,7 @@ use yapfast_discord::{
 
 use crate::{
     camera::{self, Opening},
-    discord_audio::{self, Capture, Hearing, Speakers},
+    discord_audio::{self, Capture, Hearing, Outgoing, Speakers},
     discord_video::{Filming, Watching as Cameras},
     ring::{Ringer, Tone},
     soundboard::Soundboard,
@@ -120,10 +120,29 @@ impl Share {
 }
 
 /// The next report from the share's worker, or never without a share.
-async fn next_report(share: &mut Option<Share>) -> Option<Report> {
-    match share {
-        Some(share) => share.reports.recv().await,
-        None => std::future::pending().await,
+async fn next_report(
+    share: &mut Option<Share>,
+    messages: &mut Option<tokio::sync::broadcast::Receiver<Vec<u8>>>,
+) -> Option<Report> {
+    let Some(share) = share else {
+        return std::future::pending().await;
+    };
+    let Some(receiver) = messages else {
+        return share.reports.recv().await;
+    };
+    loop {
+        tokio::select! {
+            report = share.reports.recv() => return report,
+            chunk = receiver.recv() => match chunk {
+                Ok(bytes) => {
+                    if share.worker.tell(&stream_worker::Control::VoiceMessage(bytes)).is_err() {
+                        return None;
+                    }
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(_) => return share.reports.recv().await,
+            }
+        }
     }
 }
 
@@ -399,6 +418,9 @@ pub(crate) async fn call(
 
     let (ended, mut endings) = mpsc::unbounded_channel();
     let hearing = Arc::new(Hearing::new(ended));
+    // Sounds Discord's soundboard won't send without Nitro go out here,
+    // mixed into this account's microphone.
+    let outgoing: Arc<Outgoing> = Arc::default();
     // From before joining, so that a move while connecting is heard.
     let mut live = discord.live();
     let mut joining: Joining<'_> = Box::pin(async {
@@ -476,6 +498,7 @@ pub(crate) async fn call(
     let mut opening: Opening = None;
     let mut cameras = Cameras::start(call.video_frames());
     let mut share: Option<Share> = None;
+    let mut messages = None;
     let mut starting: Starting = None;
     let mut watches: Vec<Watch> = Vec::new();
     // Ringing the others while they haven't come, with the ringback heard meanwhile.
@@ -487,7 +510,7 @@ pub(crate) async fn call(
     // how it comes in, and when.
     let sending: Arc<std::sync::Mutex<Option<(std::time::Instant, StreamStats)>>> = Arc::default();
     let receiving: Arc<std::sync::Mutex<Option<(std::time::Instant, WatchStats)>>> = Arc::default();
-    let mut soundboard = Soundboard::start(discord, guild);
+    let mut soundboard = Soundboard::start(discord, outgoing.clone());
     // The soundboard sounds sent to Discord and not yet answered, which a
     // leave waits for.
     let mut sending_sounds: Vec<tokio::task::JoinHandle<()>> = Vec::new();
@@ -612,7 +635,12 @@ pub(crate) async fn call(
                 let found = crate::soundboard::join_sound(&snapshot, guild).map(|join| {
                     soundboard
                         .find(&snapshot, &me, guild, &channel, &join.sound)
-                        .filter(|sound| sound.guild == join.guild)
+                        .filter(|sound| {
+                            sound.guild == join.guild
+                                && soundboard.natively_playable(
+                                    &snapshot, &me, guild, &channel, sound,
+                                )
+                        })
                 });
                 match found {
                     // None chosen, or not to be played here.
@@ -659,6 +687,11 @@ pub(crate) async fn call(
                     .then(|| Ringer::start(Tone::Outgoing, state.speaker.as_deref()))
                     .and_then(|started| started.inspect_err(|error| tracing::warn!(%error, "could not play the ringback")).ok());
             }
+            let share_messages = share.is_some() && state.stream_audio == crate::voice::StreamAudio::All
+                && state.sharing.as_ref().is_some_and(|s| s.phase == SharePhase::Live);
+            if share_messages != messages.is_some() {
+                messages = share_messages.then(|| crate::stream_audio::MESSAGES.subscribe());
+            }
             tokio::select! {
                 command = commands.recv() => {
                     match command {
@@ -680,7 +713,7 @@ pub(crate) async fn call(
                                 Watch::hear(&mut watches, true);
                             }
                             if unmute {
-                                match open_discord_microphone(state, &reverse, &microphone, &track, &microphone_thread) {
+                                match open_discord_microphone(state, &reverse, &microphone, &track, &microphone_thread, &outgoing) {
                                     Ok(opened) => {
                                         capture = Some(opened);
                                         state.muted = false;
@@ -702,12 +735,16 @@ pub(crate) async fn call(
                             hearing.set_deafened(true);
                             Watch::hear(&mut watches, false);
                         }
+                        Some(Command::FakeDeafen(on)) => {
+                            state.fake_deafened = on;
+                            state.warning = state.fake_deafened.then(|| "Fake deafen is on: others see you deafened, but you hear them.".into());
+                        }
                         Some(Command::Devices) => { let _ = devices(state); }
                         Some(Command::Microphone(id)) => {
                             state.microphone = Some(id);
                             Chosen::write(remembered, state);
                             if capture.take().is_some() {
-                                match open_discord_microphone(state, &reverse, &microphone, &track, &microphone_thread) {
+                                match open_discord_microphone(state, &reverse, &microphone, &track, &microphone_thread, &outgoing) {
                                     Ok(opened) => capture = Some(opened),
                                     Err(_) => {
                                         state.muted = true;
@@ -833,20 +870,37 @@ pub(crate) async fn call(
                         }
                         // Played here at once, as Discord's client does,
                         // which leaves out the effect Discord sends back.
-                        Some(Command::Soundboard(id)) => {
+                        Some(Command::Soundboard { id, allow_microphone }) => {
                             let server_muted = state.participants.iter().any(|person| person.local && (person.server_muted || person.speaking_blocked));
-                            let found = soundboard.find(&discord_states.borrow(), &me, guild, &channel, &id);
+                            let snapshot = discord_states.borrow().clone();
+                            let found = soundboard.find(&snapshot, &me, guild, &channel, &id);
                             if let Some(sound) = found.filter(|_| !state.deafened && !server_muted) {
-                                let gain = crate::soundboard::gain(&discord_states.borrow());
-                                soundboard.play(discord, &hearing, &sound.id, sound.volume * gain);
-                                let (discord, channel, events) = (discord.clone(), channel.clone(), sound_events.clone());
-                                sending_sounds.retain(|sent| !sent.is_finished());
-                                sending_sounds.push(tokio::spawn(async move {
-                                    if let Err(error) = discord.send_sound(&channel, &sound).await {
-                                        tracing::warn!(error = format!("{error:#}"), "Discord didn't play a soundboard sound");
-                                        let _ = events.send(SoundEvent::Refused(format!("Discord didn't play {}: {error}", sound.name)));
-                                    }
-                                }));
+                                let gain = crate::soundboard::gain(&snapshot);
+                                let volume = sound.volume * gain;
+                                if soundboard.natively_playable(&snapshot, &me, guild, &channel, &sound) {
+                                    soundboard.play(discord, &hearing, &sound.id, volume);
+                                    let (discord, channel, events) = (discord.clone(), channel.clone(), sound_events.clone());
+                                    sending_sounds.retain(|sent| !sent.is_finished());
+                                    sending_sounds.push(tokio::spawn(async move {
+                                        if let Err(error) = discord.send_sound(&channel, &sound).await {
+                                            tracing::warn!(error = format!("{error:#}"), "Discord didn't play a soundboard sound");
+                                            let _ = events.send(SoundEvent::Refused(format!("Discord didn't play {}: {error}", sound.name)));
+                                        }
+                                    }));
+                                } else if !allow_microphone {
+                                    state.error = Some("This sound needs microphone playback. Enable Soundboard in Settings → Plugins.".into());
+                                    snapshots.send_replace(state.clone());
+                                } else if capture.is_some() {
+                                    // Discord's soundboard would refuse this sound
+                                    // without Nitro (or the server lacks its boosts),
+                                    // so send it through the microphone instead.
+                                    soundboard.play_through_microphone(discord, &hearing, &sound.id, volume, sound.volume);
+                                } else {
+                                    // Muted, so nothing goes through the microphone.
+                                    soundboard.play(discord, &hearing, &sound.id, volume);
+                                    state.error = Some(format!("To play {} unmute your microphone", sound.name));
+                                    snapshots.send_replace(state.clone());
+                                }
                             }
                             continue;
                         }
@@ -872,7 +926,7 @@ pub(crate) async fn call(
                         }
                         Some(Command::LeaveStale) => {}
                     }
-                    discord.set_self(guild, &channel, state.muted, state.deafened, state.camera_phase == CameraPhase::On);
+                    discord.set_self(guild, &channel, state.muted, state.deafened || state.fake_deafened, state.camera_phase == CameraPhase::On);
                     snapshots.send_replace(state.clone());
                 }
                 result = camera::opened(&mut opening) => {
@@ -891,10 +945,10 @@ pub(crate) async fn call(
                             state.error = Some(said(&error.to_string(), "Could not start your camera.", "No camera found. Connect one and try again."));
                         }
                     }
-                    discord.set_self(guild, &channel, state.muted, state.deafened, state.camera_phase == CameraPhase::On);
+                    discord.set_self(guild, &channel, state.muted, state.deafened || state.fake_deafened, state.camera_phase == CameraPhase::On);
                     snapshots.send_replace(state.clone());
                 }
-                report = next_report(&mut share) => {
+                report = next_report(&mut share, &mut messages) => {
                     match report {
                         Some(Report::AudioError(error)) => state.error = Some(error),
                         Some(Report::GpuEncodingFallback { active }) => {
@@ -1289,6 +1343,7 @@ fn open_discord_microphone(
     microphone: &yapfast_discord::voice::Microphone,
     track: &yapfast_discord::voice::Track,
     thread: &discord_audio::MicrophoneThread,
+    outgoing: &Arc<Outgoing>,
 ) -> Result<Capture> {
     let open = |id: Option<&str>| {
         discord_audio::capture(
@@ -1297,6 +1352,7 @@ fn open_discord_microphone(
             reverse.clone(),
             microphone.clone(),
             track.clone(),
+            outgoing.clone(),
         )
     };
     match open(state.microphone.as_deref()) {

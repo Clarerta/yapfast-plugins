@@ -1333,6 +1333,7 @@ async fn receive_stream(
 
         let mut incoming: HashMap<u32, Video> = HashMap::new();
         let mut asked = Instant::now() - KEYFRAME_REQUESTS;
+        let mut recovery = rtp::VideoRecovery::new(std::time::Instant::now());
         let mut heartbeat = beats(connection.interval);
         let mut keyframes = tokio::time::interval(KEYFRAME_REQUESTS);
         // Gives up on missing packets and asks for them again even while
@@ -1372,7 +1373,15 @@ async fn receive_stream(
                                 streamer.learn(op, &data);
                             }
                         }
-                        _ = keyframes.tick() => {}
+                        _ = keyframes.tick() => {
+                            let now = std::time::Instant::now();
+                            if recovery.request(now) {
+                                shared.keyframe.store(true, Ordering::Relaxed);
+                            }
+                            if recovery.refresh(now) {
+                                send_json(&mut connection.ws, 15, json!({"any": 100})).await?;
+                            }
+                        }
                         _ = repairs.tick() => {}
                         _ = feedbacks.tick() => {
                             let Some(media) = numbered_ssrc else { continue };
@@ -1483,6 +1492,11 @@ async fn receive_stream(
                             } else {
                                 rtp::Held::new(&packet)
                             };
+                            let resent = Some(packet.ssrc) == streamer.rtx;
+                            if resent && !incoming.get(&held.ssrc).is_some_and(|video| video.reorder.missing_video(held.sequence)) {
+                                received.late += 1;
+                                continue;
+                            }
                             let Some(codec) = streamer.codec(&held.packet()) else {
                                 received.other += 1;
                                 continue;
@@ -1497,8 +1511,12 @@ async fn receive_stream(
                                 continue;
                             }
                             let video = incoming.entry(held.ssrc).or_insert_with(|| Video::new(codec));
-                            let resent = Some(packet.ssrc) == streamer.rtx;
-                            match video.insert(held, codec, resent, std::time::Instant::now()) {
+                            if !resent && video.reorder.restart_video(held.sequence, arrived) {
+                                *video = Video::new(codec);
+                                video.reported = (0, 0);
+                                shared.keyframe.store(true, Ordering::Relaxed);
+                            }
+                            match video.insert(held, codec, resent, arrived) {
                                 rtp::Arrival::New if !resent => {}
                                 rtp::Arrival::New | rtp::Arrival::Recovered if resent => received.recovered += 1,
                                 rtp::Arrival::New | rtp::Arrival::Recovered => received.reordered += 1,
@@ -1518,6 +1536,8 @@ async fn receive_stream(
                             received.frames += 1;
                             let Some(data) = connection.dave.decrypt(streamer_id, frame.data) else {
                                 received.unreadable += 1;
+                                video.assembler.wait_for_keyframe();
+                                lost = true;
                                 continue;
                             };
                             received.decoded += 1;
@@ -1533,6 +1553,8 @@ async fn receive_stream(
                                 received.behind += 1;
                                 video.assembler.wait_for_keyframe();
                                 lost = true;
+                            } else {
+                                recovery.picture(now);
                             }
                         }
                         let missing = video.reorder.to_ask(now);
@@ -1543,8 +1565,11 @@ async fn receive_stream(
                             connection.udp.send(&request).await?;
                         }
                     }
-                    // Ask for a keyframe after a loss, or when the decoder asked.
-                    if (lost || shared.keyframe.load(Ordering::Relaxed))
+                    // Preserve a loss reported inside the PLI rate limit.
+                    if lost {
+                        shared.keyframe.store(true, Ordering::Relaxed);
+                    }
+                    if shared.keyframe.load(Ordering::Relaxed)
                         && asked.elapsed() >= KEYFRAME_REQUESTS
                         && let Some(media) = streamer.video
                     {
@@ -1569,6 +1594,10 @@ async fn receive_stream(
             match resumed {
                 None => {
                     heartbeat = beats(connection.interval);
+                    for (op, data) in std::mem::take(&mut connection.early) {
+                        streamer.learn(op, &data);
+                    }
+                    recovery = rtp::VideoRecovery::new(std::time::Instant::now());
                     // Ask for a keyframe, as packets went missing while it was away.
                     shared.keyframe.store(true, Ordering::Relaxed);
                 }

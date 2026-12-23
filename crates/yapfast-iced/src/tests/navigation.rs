@@ -2219,3 +2219,74 @@ fn a_rail_without_a_named_slider_has_no_edge_to_drag() {
         assert_eq!(app.themes.rail_resize(&app.theme.id), None, "{id}");
     }
 }
+
+#[test]
+fn five_home_clicks_spin_only_the_current_account_and_keep_controls_live() {
+    use crate::{account, rail};
+    use std::time::{Duration, Instant};
+    use yapfast_core::chat::{Picture, Pixels};
+    let (mut app, _folder) = preview();
+    let mut pixels = vec![0; 80 * 80 * 4];
+    for (i, p) in pixels.chunks_exact_mut(4).enumerate() {
+        p.copy_from_slice(if i % 80 < 40 {
+            &[250, 155, 60, 255]
+        } else {
+            &[55, 159, 240, 255]
+        });
+    }
+    change(&mut app, |state| {
+        state.account_avatar = Some("test-face".into());
+        state.pictures.insert(
+            "test-face".into(),
+            Arc::new(Picture {
+                width: 80,
+                height: 80,
+                rgba: Pixels::new(80, 80, pixels),
+                ..Default::default()
+            }),
+        );
+    });
+    let home = || Message::Rail(rail::Event::Home);
+    for _ in 0..4 {
+        let _ = app.update(home());
+    }
+    assert!(app.ctx().cat.is_none());
+    let _ = app.update(home());
+    assert!(app.ctx().cat.is_some());
+    let stamp = Instant::now() - Duration::from_millis(287);
+    app.cat.show.as_mut().unwrap().start = stamp;
+    let (w, _, rgba) = super::drawn(&mut account_card(&app));
+    assert!(
+        rgba.chunks_exact(4).enumerate().any(|(i, p)| {
+            let x = i % w as usize;
+            let y = i / w as usize;
+            (125..164).contains(&x)
+                && (22..96).contains(&y)
+                && p[0] > 165
+                && p[1] > 155
+                && p[2] > 145
+        }),
+        "the cat reaches out of the avatar"
+    );
+    assert!(
+        account_mic_click(&app)
+            .iter()
+            .any(|m| matches!(m, Message::Account(account::Event::Mute)))
+    );
+    let _ = app.update(Message::Account(account::Event::CatDone(stamp)));
+    assert!(app.ctx().cat.is_none());
+    change(&mut app, |state| state.account_avatar = None);
+    for _ in 0..5 {
+        let _ = app.update(home());
+    }
+    assert!(app.ctx().cat.is_some());
+    let _ = app.update(Message::Account(account::Event::CatDone(stamp)));
+    assert!(
+        app.ctx().cat.is_some(),
+        "a previous timer cannot end the new animation"
+    );
+    change(&mut app, |state| {
+        state.account_avatar = Some("other".into())
+    });
+    assert!(app.ctx().cat.is_none());
+}

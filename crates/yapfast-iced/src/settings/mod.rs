@@ -1199,6 +1199,7 @@ impl<'a> Page<'a> {
             | Key::MicrophoneBoost
             | Key::SoundboardVolume
             | Key::EntranceSound
+            | Key::PluginDeafen
             | Key::HiddenChannels
             | Key::SyncReads
             | Key::ShowIdle

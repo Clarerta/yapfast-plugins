@@ -85,7 +85,7 @@ fn a_plugin_plays_a_soundboard_sound_the_call_offers() {
     assert_eq!(answer, HostReturn::Ok(serde_json::Value::Bool(true)));
     assert!(matches!(
         effects.as_slice(),
-        [Effect::Backend(Command::Voice(voice::Command::Soundboard(id)))] if id == "2"
+        [Effect::Backend(Command::Voice(voice::Command::Soundboard { id, allow_microphone: false }))] if id == "2"
     ));
     // Discord's own, with no server named.
     let (_, answer) = soundboard(&mut app, "1", None);

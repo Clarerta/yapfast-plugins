@@ -71,6 +71,7 @@ pub use bring::{BringEvent, BringPage};
 pub enum Tab {
     #[default]
     Installed,
+    Builtin,
     Marketplace,
     FromUrl,
     /// Bringing plugins over from another client; hidden with Advanced's
@@ -84,8 +85,9 @@ impl Tab {
         not(feature = "plugins"),
         allow(dead_code, reason = "a build without the plugin system draws no tab")
     )]
-    const ALL: [Tab; 5] = [
+    const ALL: [Tab; 6] = [
         Tab::Installed,
+        Tab::Builtin,
         Tab::Marketplace,
         Tab::FromUrl,
         Tab::FromClient,
@@ -99,6 +101,7 @@ impl Tab {
     fn title(self) -> &'static str {
         match self {
             Tab::Installed => "Installed",
+            Tab::Builtin => "Our plugins",
             Tab::Marketplace => "Marketplace",
             Tab::FromUrl => "From a URL",
             Tab::FromClient => "From another client",
@@ -136,6 +139,7 @@ pub struct PluginPage {
     /// What the Installed tab's search field holds, which filters the
     /// installed plugins by name, description and id as it's typed.
     pub installed_search: String,
+    pub builtin_search: String,
     pub query: String,
     /// The URL being installed from.
     pub url: String,
@@ -332,6 +336,7 @@ pub enum PluginEvent {
     Search(String),
     /// The Installed tab's search field took a keystroke, or was cleared.
     SearchInstalled(String),
+    SearchBuiltin(String),
     /// A tag of the marketplace's switched on or off, by its lowercase name.
     Tag(String),
     /// Every tag of the marketplace's switched off.
@@ -747,7 +752,7 @@ pub(in crate::settings) fn plugin_dialog(event: &PluginEvent) -> Option<Task<Mes
         PluginEvent::ChooseScript => Some(Task::perform(
             async {
                 rfd::AsyncFileDialog::new()
-                    .set_title("Install a plugin")
+                    .set_title(yapfast_core::i18n::tr("Install a plugin"))
                     .add_filter("JavaScript plugins", &["js"])
                     .pick_file()
                     .await
@@ -880,6 +885,7 @@ impl Settings {
                     self.plugins.search = text.clone();
                     self.plugins.query = text;
                 }
+                PluginEvent::SearchBuiltin(text) => self.plugins.builtin_search = text,
                 PluginEvent::SearchInstalled(text) => self.plugins.installed_search = text,
                 PluginEvent::Tag(tag) => {
                     if !cx.layout.plugin_market_tags.remove(&tag) {
@@ -1598,7 +1604,7 @@ impl<'a> Page<'a> {
         form::page([form::card(
             theme,
             form::group([
-                form::title(theme, "Plugins"),
+                form::title(theme, yapfast_core::i18n::tr("Plugins")),
                 form::note(
                     theme,
                     "This build carries no plugin system: no plugin can be \
@@ -1623,7 +1629,7 @@ impl<'a> Page<'a> {
     fn plugins_list(self) -> Vec<Element<'a, Message>> {
         let theme = self.cx.look.theme;
         let view = self.s.plugins.view(self.cx.app);
-        let mut parts = vec![form::title(theme, "Plugins")];
+        let mut parts = vec![form::title(theme, yapfast_core::i18n::tr("Plugins"))];
         if let Some(line) = helper_line(theme, &view.helper) {
             parts.push(line);
         }
@@ -1637,6 +1643,7 @@ impl<'a> Page<'a> {
                 parts.extend(self.bring_hint(theme));
                 parts.extend(self.plugin_installed_tab(theme, &view));
             }
+            Tab::Builtin => parts.extend(self.builtin_tab(theme)),
             Tab::Marketplace => parts.extend(self.marketplace_tab(theme, &view)),
             Tab::FromUrl => parts.extend(self.url_tab(theme, &view.find)),
             Tab::FromClient => parts.extend(self.bring_tab(theme, &view)),
@@ -1657,15 +1664,20 @@ impl<'a> Page<'a> {
             let ink = if chosen { theme.text } else { theme.muted };
             row = row.push(
                 button(
-                    container(text(tab.title()).size(14).font(BOLD).color(ink))
-                        .padding([6, 10])
-                        .style(move |_| {
-                            if chosen {
-                                crate::style::rounded(theme.raised, 6)
-                            } else {
-                                container::Style::default()
-                            }
-                        }),
+                    container(
+                        text(yapfast_core::i18n::tr(tab.title()))
+                            .size(14)
+                            .font(BOLD)
+                            .color(ink),
+                    )
+                    .padding([6, 10])
+                    .style(move |_| {
+                        if chosen {
+                            crate::style::rounded(theme.raised, 6)
+                        } else {
+                            container::Style::default()
+                        }
+                    }),
                 )
                 .padding(0)
                 .on_press(plugin_message(PluginEvent::Tab(tab)))
@@ -1682,8 +1694,9 @@ impl<'a> Page<'a> {
         if view.installed.is_empty() {
             return vec![form::note(
                 theme,
-                "No plugins are installed. A plugin adds to Yapfast's interface and \
-                 to what it does, and installing one is asked about first.",
+                yapfast_core::i18n::tr(
+                    "No external plugins installed. Built-ins are on the Our plugins tab.",
+                ),
             )];
         }
         let look = self.cx.look;
@@ -1903,13 +1916,90 @@ impl<'a> Page<'a> {
         .into()
     }
 
-    /// The Installed tab's search field.
+    /// Built-in switches and their search field.
+    #[cfg(feature = "plugins")]
+    fn builtin_tab(self, theme: &Theme) -> Vec<Element<'a, Message>> {
+        use super::{Pref, pref};
+        use yapfast_core::i18n::tr;
+        let prefs = &self.cx.layout.prefs;
+        let voice = &self.cx.layout.voice;
+        let query = &self.s.plugins.builtin_search;
+        let filter = query.trim().to_lowercase();
+        let mut rows = Vec::new();
+        let mut enabled = 0;
+        let mut total = 0;
+        let mut push = |name: &'static str, on: bool, toggle: Message| {
+            total += 1;
+            enabled += usize::from(on);
+            if name.to_lowercase().contains(&filter) {
+                rows.push(
+                    form::setting(name)
+                        .switch(theme, on, Some(toggle))
+                        .view(self.cx.look),
+                );
+            }
+        };
+        let mut flag = |name, on: bool, make: fn(bool) -> Pref| push(name, on, pref(make(!on)));
+        flag(
+            "MessageLogger",
+            prefs.message_log.unwrap_or(false),
+            Pref::MessageLog,
+        );
+        flag(
+            "FakeDeafen",
+            prefs.plugin_fake_deafen.unwrap_or(true),
+            Pref::PluginDeafen,
+        );
+        flag(
+            "ShowHiddenChannels",
+            prefs.show_hidden_channels,
+            Pref::ShowHiddenChannels,
+        );
+        flag(
+            "Soundboard",
+            prefs.plugin_soundboard.unwrap_or(false),
+            Pref::PluginSoundboard,
+        );
+        flag("ReadAll", prefs.read_all.unwrap_or(true), Pref::ReadAll);
+        push(
+            "Voice Overlay",
+            voice.voice_overlay,
+            crate::app::settings(Event::Voice(crate::settings::voice::Event::VoiceOverlay(
+                !voice.voice_overlay,
+            ))),
+        );
+        let search = self.search_box(
+            theme,
+            "builtin-plugins-search",
+            tr("Search our plugins"),
+            query,
+            PluginEvent::SearchBuiltin,
+        );
+        let mut parts: Vec<Element<'a, Message>> = vec![
+            row![
+                container(search).width(Length::Fill),
+                text(format!("{enabled} / {total}"))
+                    .size(13)
+                    .color(theme.muted)
+            ]
+            .spacing(14)
+            .align_y(Alignment::Center)
+            .into(),
+        ];
+        if rows.is_empty() {
+            parts.push(form::note(theme, tr("No matching plugins")));
+        } else {
+            parts.push(column(rows).spacing(2).into());
+        }
+        parts
+    }
+
     #[cfg(feature = "plugins")]
     fn installed_search(self, theme: &Theme) -> Element<'a, Message> {
         self.search_box(
             theme,
             INSTALLED_SEARCH,
-            "Search installed plugins",
+            yapfast_core::i18n::tr("Search installed plugins"),
             &self.s.plugins.installed_search,
             PluginEvent::SearchInstalled,
         )
@@ -1962,7 +2052,10 @@ impl<'a> Page<'a> {
                 ));
             }
             Catalog::Ready(listings) if listings.is_empty() => {
-                parts.push(form::note(theme, "No plugins are listed yet."));
+                parts.push(form::note(
+                    theme,
+                    yapfast_core::i18n::tr("No plugins are listed yet."),
+                ));
             }
             Catalog::Ready(listings) => {
                 let layout = self.cx.layout;
@@ -1975,7 +2068,10 @@ impl<'a> Page<'a> {
                 );
                 parts.push(self.market_bar(theme, listings, matching.len(), view));
                 if matching.is_empty() {
-                    parts.push(form::note(theme, "No plugin in the marketplace matches."));
+                    parts.push(form::note(
+                        theme,
+                        yapfast_core::i18n::tr("No plugin in the marketplace matches."),
+                    ));
                 } else if cards {
                     let tiles = self.tiles(&matching, view);
                     parts.push(
@@ -2180,8 +2276,7 @@ impl<'a> Page<'a> {
         let mut parts = vec![
             form::note(
                 theme,
-                "Paste a git URL. Yapfast fetches it, checks what it asks for and \
-                 shows you before anything is stored or run.",
+                yapfast_core::i18n::tr("Paste a Git URL to review the plugin before installation."),
             ),
             row![
                 form::field(theme, "plugin-url", "https://…", &self.s.plugins.url)
@@ -2189,7 +2284,7 @@ impl<'a> Page<'a> {
                     .on_submit(plugin_message(PluginEvent::Find)),
                 controls::action(
                     theme,
-                    "Fetch",
+                    yapfast_core::i18n::tr("Fetch"),
                     ActionKind::Primary,
                     (!self.s.plugins.url.trim().is_empty())
                         .then(|| plugin_message(PluginEvent::Find)),
@@ -2219,7 +2314,7 @@ impl<'a> Page<'a> {
         let mut parts = vec![list_row(
             labelled(
                 theme,
-                "Plugin rows in a menu",
+                yapfast_core::i18n::tr("Plugin rows in a menu"),
                 "Past this many, plugins' rows fold under More from plugins. Right-click a \
                  plugin's row in a menu to pin it so it always shows.",
             ),
@@ -2343,7 +2438,7 @@ impl<'a> Page<'a> {
             ),
             pick(
                 "toast-most",
-                "Toasts at once",
+                yapfast_core::i18n::tr("Toasts at once"),
                 "Past this many, the rest wait under a \"+N more\" chip.",
                 MOST_CHOICES.iter().map(u32::to_string).collect(),
                 MOST_CHOICES.iter().position(|count| *count == most),
@@ -2353,7 +2448,7 @@ impl<'a> Page<'a> {
             ),
             pick(
                 "toast-time",
-                "Each toast stays",
+                yapfast_core::i18n::tr("Each toast stays"),
                 "Pointing at the toasts holds them. A plugin may ask for its own time.",
                 SECONDS_CHOICES
                     .iter()
@@ -2385,8 +2480,10 @@ impl<'a> Page<'a> {
         let budget_row = list_row(
             labelled(
                 theme,
-                "Memory budget",
-                "The most plugins may hold together; the least recently used idle one goes first.",
+                yapfast_core::i18n::tr("Memory budget"),
+                yapfast_core::i18n::tr(
+                    "The most plugins may hold together; the least recently used idle one goes first.",
+                ),
             ),
             Some(
                 form::dropdown(
@@ -2414,8 +2511,10 @@ impl<'a> Page<'a> {
         let idle_row = list_row(
             labelled(
                 theme,
-                "Idle eviction",
-                "How long a plugin may go without a call before it is put away until it's needed.",
+                yapfast_core::i18n::tr("Idle eviction"),
+                yapfast_core::i18n::tr(
+                    "How long a plugin may go without a call before it is put away until it's needed.",
+                ),
             ),
             Some(
                 form::dropdown(
@@ -2492,7 +2591,7 @@ impl<'a> Page<'a> {
                 &HEAVY_CPU,
                 cpu_mark,
                 "heavy-cpu",
-                "Heavy on the processor",
+                yapfast_core::i18n::tr("Heavy on the processor"),
                 "A plugin whose code took more than this share of one core over the last 10 seconds is marked heavy.",
                 "%",
                 PluginEvent::SetHeavyCpu,
@@ -2501,7 +2600,7 @@ impl<'a> Page<'a> {
                 &HEAVY_MEMORY,
                 memory_mark,
                 "heavy-memory",
-                "Heavy on memory",
+                yapfast_core::i18n::tr("Heavy on memory"),
                 "A plugin holding more memory than this is marked heavy.",
                 " MiB",
                 PluginEvent::SetHeavyMemory,
@@ -2510,7 +2609,7 @@ impl<'a> Page<'a> {
         vec![
             section(
                 theme,
-                "LOCAL PLUGINS",
+                yapfast_core::i18n::tr("LOCAL PLUGINS"),
                 [
                     form::note(
                         theme,
@@ -2522,13 +2621,13 @@ impl<'a> Page<'a> {
                     row![
                         controls::action(
                             theme,
-                            "Install a plugin",
+                            yapfast_core::i18n::tr("Install a plugin"),
                             ActionKind::Primary,
                             Some(plugin_message(PluginEvent::ChooseScript)),
                         ),
                         controls::action(
                             theme,
-                            "Load development folder",
+                            yapfast_core::i18n::tr("Load development folder"),
                             ActionKind::Plain,
                             Some(plugin_message(PluginEvent::ChooseFolder)),
                         ),

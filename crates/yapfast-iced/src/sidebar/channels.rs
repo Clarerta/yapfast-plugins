@@ -1019,7 +1019,8 @@ impl<'a> super::View<'a> {
     /// its `Drags`.
     pub(super) fn room_row(self, room: &'a Room, dragged: bool) -> Element<'a, Message> {
         if room.direct {
-            return self.dm_row(room);
+            let row = self.dm_row(room);
+            return self.with_previews(&room.id, row);
         }
         let theme = self.cx.look.theme;
         let list = self.cx.themes.channel_rows(&theme.id);

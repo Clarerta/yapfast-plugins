@@ -27,6 +27,7 @@ pub(crate) mod boosts;
 mod channels;
 mod dms;
 mod fold;
+mod previews;
 mod rows;
 mod top;
 pub mod tree;
@@ -49,6 +50,7 @@ pub struct Sidebar {
     /// The busy voice channel's card under the pointer was put away by a
     /// click or its menu, until the pointer leaves the row.
     pub voice_card_off: bool,
+    previews: previews::Hover,
     /// The rows' places to drag a channel or category among, and the drag
     /// going on.
     pub places: crate::arrange::Places,
@@ -122,6 +124,7 @@ impl Sidebar {
             scroll_offsets: HashMap::new(),
             scroll_revision: 0,
             voice_card_off: false,
+            previews: Default::default(),
             places: Default::default(),
             arranging: None,
             moving_person: None,
@@ -336,6 +339,7 @@ pub enum Event {
     Scrolled(u64, Scroll),
     /// The pointer came onto a row or left it, by its key.
     Point(String, bool),
+    Preview(u64),
     /// The sidebar's edge was dragged this far from where it was pressed,
     /// let go, or double-clicked, which gives it its own width back.
     Resize(f32),
@@ -426,16 +430,23 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             crate::layout::store(app.client.root(), "sidebar_width", None::<f32>);
             return app.ask();
         }
+        Event::Preview(ticket) => return previews::load(app, ticket),
         Event::Point(id, entered) => {
             if !entered {
                 app.sidebar.voice_card_off = false;
             }
+            let changed = (app.pointed.side.as_ref() == Some(&id)) != entered;
             crate::app::point(&mut app.pointed.side, id, entered);
+            let preview = if changed {
+                previews::follow(app)
+            } else {
+                Task::none()
+            };
             // Where the pointer came onto the row, for a peek's height.
             app.peek.placing = entered && app.layout.peek_channels;
             // A DM's nameplate and moving decoration come as it's
             // pointed at; a peek follows the row.
-            return Task::batch([app.ask(), crate::peek::follow(app)]);
+            return Task::batch([app.ask(), crate::peek::follow(app), preview]);
         }
         // A click a plugin's manifest takes (Ctrl, Shift, Alt, the middle
         // button) goes to it in place of opening the room.

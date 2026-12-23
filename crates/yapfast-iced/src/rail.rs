@@ -269,6 +269,7 @@ pub enum Event {
     /// "+" for the add-a-server tile).
     Point(String, bool),
     Home,
+    ReadAll,
     Server(String),
     Drag(String, iced::Point, iced::Point),
     DragAt(iced::Point),
@@ -1045,6 +1046,7 @@ pub fn open_folders(app: &App) -> BTreeSet<String> {
 
 /// What's done on the rail.
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
+    let mut animation = Task::none();
     match event {
         Event::Scrolled(viewport) => {
             app.rail.scroll = viewport;
@@ -1114,7 +1116,11 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             }
             return app.sync();
         }
+        Event::ReadAll => {
+            app.client.dispatch(Action::MarkAllRead);
+        }
         Event::Home => {
+            animation = crate::cat::home(app);
             // Server Discovery stands in the direct messages without being
             // Home, so Home leaves it for the friends list.
             let state = app.client.state();
@@ -1197,7 +1203,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         }
         Event::MarkRead(id) => app.client.dispatch(Action::MarkRead(id)),
     }
-    app.sync()
+    Task::batch([app.sync(), animation])
 }
 
 impl<'a> View<'a> {
@@ -1216,7 +1222,16 @@ impl<'a> View<'a> {
 
     fn destination(self) -> Option<Destination<'a>> {
         self.can_drag()
-            .then(|| self.s.destination(self.cx.above))
+            .then(|| {
+                self.s.destination(
+                    self.cx.above
+                        + if self.cx.layout.prefs.read_all.unwrap_or(true) {
+                            TILE + GAP
+                        } else {
+                            0.0
+                        },
+                )
+            })
             .flatten()
     }
 
@@ -1436,15 +1451,19 @@ impl<'a> View<'a> {
                 column![
                     container(self.home_tile())
                         .center_y(tiles.height + 2.0 * tiles.pad + self.label_height()),
-                    divider,
-                    list
                 ]
+                .extend(self.read_button())
+                .push(divider)
+                .push(list)
                 .spacing(0)
                 .width(rail_width)
             }
             None => {
                 let line = container(bar(theme.outline, 32, 1)).center_x(rail_width);
-                column![self.home_tile(), line, list]
+                column![self.home_tile()]
+                    .extend(self.read_button())
+                    .push(line)
+                    .push(list)
                     .spacing(GAP)
                     .width(rail_width)
             }
@@ -2052,6 +2071,17 @@ impl<'a> View<'a> {
     }
 
     /// The DM home: the app's logo, as Discord puts its own there.
+    fn read_button(self) -> Option<Element<'a, Message>> {
+        self.cx.layout.prefs.read_all.unwrap_or(true).then(|| {
+            self.action_tile(
+                "read-all",
+                Icon::CheckDouble,
+                yapfast_core::i18n::tr("Read all"),
+                Message::Rail(Event::ReadAll),
+            )
+        })
+    }
+
     fn home_tile(self) -> Element<'a, Message> {
         let home = &self.s.home;
         let (width, height) = self.tile_size();

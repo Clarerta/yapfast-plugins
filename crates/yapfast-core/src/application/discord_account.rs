@@ -741,6 +741,8 @@ impl Application {
         {
             self.state.dm_screen = Some(DmScreen::Friends);
         }
+        let account_ready =
+            self.state.discord_user != snapshot.user_id && snapshot.user_id.is_some();
         if self.state.discord_user != snapshot.user_id {
             self.forget_activity_links();
         }
@@ -932,6 +934,14 @@ impl Application {
         });
         self.discord = Some(snapshot);
         let mut effects = self.list_discord();
+        if account_ready && self.state.message_log.enabled && !self.state.preview {
+            effects.insert(
+                0,
+                Effect::Backend(Command::Discord(DiscordCommand::MessageLog(
+                    self.state.message_log,
+                ))),
+            );
+        }
         self.refresh_browse();
         effects.extend(self.follow_server_settings());
         effects.extend(self.follow_channel_settings());
