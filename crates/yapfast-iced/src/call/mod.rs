@@ -150,6 +150,8 @@ pub struct Call {
     pub resize: Option<Resize>,
     /// Pointer Y and DM panel height at the start of the drag.
     pub panel: Option<(f32, f32)>,
+    /// The active DM call expanded over its chat.
+    pub chat_hidden: Option<String>,
     /// The call was connected as the window last looked: it unmutes or
     /// deafens on joining once.
     pub ready: bool,
@@ -323,6 +325,7 @@ pub enum Event {
     /// The corner picture pressed, its grip's or elsewhere; the pointer
     /// moved to here in the window while it's held, and let go.
     Grab,
+    ToggleChat,
     PanelGrab,
     PanelReset,
     DragTo(Point),
@@ -632,6 +635,20 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             }
             return Task::none();
         }
+        Event::ToggleChat => {
+            if !stage::voice_here(app) || stage::full_shown(app) {
+                return Task::none();
+            }
+            app.call.chat_hidden = if dm::chat_hidden(app) {
+                None
+            } else {
+                dm::dm_call(app).map(|room| room.id.clone())
+            };
+            app.call.panel = None;
+            app.call.stage_seen.set(None);
+            stage::place_videos(app);
+            return Task::none();
+        }
         Event::PanelGrab => {
             let height = dm::dm_panel_height(app, dm::available(app));
             app.call.panel = Some((app.pressed.get().y, height));
@@ -712,6 +729,9 @@ pub fn call_sync(app: &mut App) -> Task<Message> {
         play_at(app, sound, share);
     }
     let voice = &app.client.state().voice;
+    if !voice.active() || voice.room != app.call.chat_hidden {
+        app.call.chat_hidden = None;
+    }
     let watching: Vec<String> = voice
         .watching
         .iter()

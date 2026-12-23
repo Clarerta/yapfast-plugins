@@ -3756,6 +3756,10 @@ msgstr ""
 msgid "Hide Activity Cards"
 msgstr ""
 
+#: crates/yapfast-iced/src/call/stage/mod.rs
+msgid "Hide chat"
+msgstr ""
+
 #: crates/yapfast-iced/src/settings/catalog.rs
 msgid "Hide cursor when sharing"
 msgstr ""
@@ -7328,6 +7332,10 @@ msgstr ""
 
 #: crates/yapfast-iced/src/settings/catalog.rs
 msgid "Show me as idle when I'm away"
+msgstr ""
+
+#: crates/yapfast-iced/src/call/stage/mod.rs
+msgid "Show chat"
 msgstr ""
 
 #: crates/yapfast-iced/src/header.rs

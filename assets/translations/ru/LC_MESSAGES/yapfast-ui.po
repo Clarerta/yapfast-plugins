@@ -3759,6 +3759,10 @@ msgstr "Скрыто режимом стримера"
 msgid "Hide Activity Cards"
 msgstr "Скрыть карточки активности"
 
+#: crates/yapfast-iced/src/call/stage/mod.rs
+msgid "Hide chat"
+msgstr "Скрыть чат"
+
 #: crates/yapfast-iced/src/settings/catalog.rs
 msgid "Hide cursor when sharing"
 msgstr "Скрыть курсор при обмене"
@@ -7333,6 +7337,10 @@ msgstr "Показывать предварительные просмотры �
 #: crates/yapfast-iced/src/settings/catalog.rs
 msgid "Show me as idle when I'm away"
 msgstr "Показывать, что я неактивен, когда отсутствую"
+
+#: crates/yapfast-iced/src/call/stage/mod.rs
+msgid "Show chat"
+msgstr "Показать чат"
 
 #: crates/yapfast-iced/src/header.rs
 msgid "Show member list"

@@ -2870,6 +2870,22 @@ fn dm_call_divider_resizes_saves_clamps_and_resets() {
         crate::layout::Layout::read(folder.path()).dm_call_height,
         Some(height(&app))
     );
+    let resized = height(&app);
+    let toggle = |app: &mut App| {
+        interact(app, |ui| {
+            ui.click(iced::widget::Id::new("dm-call-toggle-chat"))
+                .expect("chat arrow");
+        });
+    };
+    toggle(&mut app);
+    assert!(dm::chat_hidden(&app));
+    assert_eq!(height(&app), dm::available(&app));
+    interact(&mut app, |ui| {
+        assert!(ui.find(iced::widget::Id::new("dm-call-grip")).is_err());
+    });
+    toggle(&mut app);
+    assert!(!dm::chat_hidden(&app));
+    assert_eq!(height(&app), resized);
     let _ = app.update(Message::Call(Event::PanelReset));
     assert_eq!(height(&app), initial);
     assert_eq!(

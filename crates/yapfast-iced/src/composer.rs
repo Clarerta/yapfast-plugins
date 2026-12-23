@@ -394,6 +394,7 @@ fn composer_covered(app: &App) -> bool {
         || app.call.popup.is_some()
         || app.playback.clip_full
         || crate::call::stage::full_shown(app)
+        || crate::call::dm::chat_hidden(app)
         || app.inbox.is_some()
         || state.select_menu.is_some()
         || state.forwarding.is_some()

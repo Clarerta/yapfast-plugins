@@ -310,6 +310,7 @@ pub fn conversation(app: &App) -> Element<'_, Message> {
     }
     let package_layout = app.themes.package_layout(&app.theme.id);
     let chat = match crate::forum::view(app.ctx()) {
+        _ if crate::call::dm::chat_hidden(app) => chat,
         Some(forum) => chat.push(forum),
         None if package_layout.and_then(|layout| layout.composer) == Some(ComposerSide::Top) => {
             chat.push(bounded_composer(themed_composer(app), app, package_layout))
