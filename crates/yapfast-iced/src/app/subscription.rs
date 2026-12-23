@@ -302,7 +302,7 @@ impl App {
         if self.client.state().voice.active() {
             subscriptions.push(Subscription::run(talk_keys).map(Message::TalkKey));
         }
-        if self.call.grab.is_some() || self.call.resize.is_some() {
+        if self.call.grab.is_some() || self.call.resize.is_some() || self.call.panel.is_some() {
             subscriptions.push(iced::event::listen_with(|event, _, _| match event {
                 iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
                     Some(Message::Call(crate::call::Event::DragTo(position)))

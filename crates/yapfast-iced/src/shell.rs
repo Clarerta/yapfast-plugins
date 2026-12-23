@@ -284,6 +284,9 @@ impl App {
                     };
                     return Task::batch([window::request_user_attention(id, None), motion]);
                 }
+                if self.call.panel.is_some() {
+                    let _ = crate::call::update(self, crate::call::Event::Drop);
+                }
                 // Alt may be let go elsewhere.
                 self.modifiers = iced::keyboard::Modifiers::default();
                 self.delete_held = false;

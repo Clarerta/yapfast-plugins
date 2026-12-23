@@ -229,6 +229,8 @@ pub struct Layout {
     /// How wide the picture in the window's corner was dragged: the stream
     /// watched, this account's screen or a camera.
     pub corner_width: Option<f32>,
+    /// Preferred height above DM messages. None uses the automatic split.
+    pub dm_call_height: Option<f32>,
     /// How wide the expression picker's edge was dragged.
     #[serde(alias = "gif_picker_width")]
     pub picker_width: Option<f32>,

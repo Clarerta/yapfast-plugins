@@ -2828,3 +2828,52 @@ fn a_speaking_avatar_on_the_stage_plays_on_through_new_views() {
     super::redraw(&app);
     assert_eq!(on_stage(&app), None);
 }
+
+#[test]
+fn dm_call_divider_resizes_saves_clamps_and_resets() {
+    use crate::{app::Message, call::dm};
+    let (mut app, folder, _) = in_call();
+    super::change(&mut app, |state| {
+        let room = state.rooms.iter_mut().find(|r| r.id == "riley").unwrap();
+        std::sync::Arc::make_mut(room).capabilities.dm_calls = true;
+        state.voice.room = Some("riley".into());
+    });
+    app.client.dispatch(Action::Open("riley".into()));
+    let _ = app.sync();
+    let height = |a: &App| dm::dm_panel_height(a, dm::available(a));
+    let initial = height(&app);
+    interact(&mut app, |ui| {
+        let grip = ui
+            .find(iced::widget::Id::new("dm-call-grip"))
+            .expect("divider");
+        let at = grip.visible_bounds().expect("visible divider").center();
+        ui.point_at(at);
+        ui.simulate([iced::Event::Mouse(iced::mouse::Event::ButtonPressed(
+            iced::mouse::Button::Left,
+        ))]);
+    });
+    let y = app.call.panel.expect("held").0;
+    let before = crate::call::stage::stage_size(&app).height;
+    let drag = |a: &mut App, dy| {
+        let _ = a.update(Message::Call(Event::DragTo(Point::new(220.0, y + dy))));
+    };
+    drag(&mut app, 5000.0);
+    assert!(height(&app) <= crate::composer::composer_top(&app) - 160.0);
+    drag(&mut app, -5000.0);
+    assert_eq!(height(&app), 260.0);
+    drag(&mut app, 60.0);
+    assert!((height(&app) - initial - 60.0).abs() < 0.1);
+    interact(&mut app, |_| {});
+    assert!(crate::call::stage::stage_size(&app).height > before);
+    let _ = app.update(Message::Call(Event::Drop));
+    assert_eq!(
+        crate::layout::Layout::read(folder.path()).dm_call_height,
+        Some(height(&app))
+    );
+    let _ = app.update(Message::Call(Event::PanelReset));
+    assert_eq!(height(&app), initial);
+    assert_eq!(
+        crate::layout::Layout::read(folder.path()).dm_call_height,
+        None
+    );
+}

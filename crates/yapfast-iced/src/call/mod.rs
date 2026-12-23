@@ -148,6 +148,8 @@ pub struct Call {
     /// Its grip is held, and where the pointer took it: the corner picture
     /// is resized while it is.
     pub resize: Option<Resize>,
+    /// Pointer Y and DM panel height at the start of the drag.
+    pub panel: Option<(f32, f32)>,
     /// The call was connected as the window last looked: it unmutes or
     /// deafens on joining once.
     pub ready: bool,
@@ -321,6 +323,8 @@ pub enum Event {
     /// The corner picture pressed, its grip's or elsewhere; the pointer
     /// moved to here in the window while it's held, and let go.
     Grab,
+    PanelGrab,
+    PanelReset,
     DragTo(Point),
     Drop,
 }
@@ -628,7 +632,25 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             }
             return Task::none();
         }
+        Event::PanelGrab => {
+            let height = dm::dm_panel_height(app, dm::available(app));
+            app.call.panel = Some((app.pressed.get().y, height));
+            return Task::none();
+        }
+        Event::PanelReset => {
+            app.call.panel = None;
+            app.layout.dm_call_height = None;
+            crate::layout::store(app.client.root(), "dm_call_height", None::<f32>);
+            app.call.stage_seen.set(None);
+            stage::place_videos(app);
+            return Task::none();
+        }
         Event::DragTo(at) => {
+            if let Some((from, height)) = app.call.panel {
+                app.layout.dm_call_height = Some(dm::dragged_height(app, height + at.y - from));
+                app.call.stage_seen.set(None);
+                return Task::none();
+            }
             if app.call.resize.is_some() {
                 crate::call::corner::resize_to(app, at);
                 return Task::none();
@@ -647,6 +669,18 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             return Task::none();
         }
         Event::Drop => {
+            if app.call.panel.take().is_some() {
+                crate::layout::store(
+                    app.client.root(),
+                    "dm_call_height",
+                    app.layout.dm_call_height,
+                );
+                stage::place_videos(app);
+                return Task::none();
+            }
+            if app.call.grab.is_none() && app.call.resize.is_none() {
+                return Task::none();
+            }
             if app.call.resize.is_some() {
                 crate::call::corner::let_go(app);
                 return Task::none();
@@ -669,6 +703,11 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
 /// rings while one does, a pop-out whose tile went closes, and the frames
 /// follow what shows.
 pub fn call_sync(app: &mut App) -> Task<Message> {
+    if app.call.panel.is_some()
+        && (!stage::voice_here(app) || dm::dm_call(app).is_none() || stage::full_shown(app))
+    {
+        app.call.panel = None;
+    }
     for (sound, share) in app.client.take_sounds() {
         play_at(app, sound, share);
     }

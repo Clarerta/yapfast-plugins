@@ -8,7 +8,7 @@ use std::time::Duration;
 use iced::{
     Alignment, Border, Color, Element, Length, Padding,
     advanced::{Shell, renderer},
-    widget::{Space, column, container, opaque, row, text},
+    widget::{Space, column, container, mouse_area, opaque, row, stack, text},
     window,
 };
 use yapfast_core::chat::{ChatRoom, VoicePerson};
@@ -28,6 +28,8 @@ use yapfast_core::i18n::{self, tr};
 /// A DM's call panel above its messages: the least it takes while in the
 /// call, and its height while offering to join.
 const CALL_LEAST: f32 = 260.0;
+const MESSAGES_LEAST: f32 = 160.0;
+const GRIP: f32 = 10.0;
 const INVITE: f32 = 210.0;
 /// How much of the room it takes beside the messages', more while a tile
 /// shows large.
@@ -60,18 +62,36 @@ pub fn dm_panel_height(app: &App, below_header: f32) -> f32 {
     if !crate::call::stage::voice_here(app) {
         return INVITE;
     }
+    if let Some(height) = app.layout.dm_call_height {
+        return fit_height(room, height);
+    }
     let share = if app.call.focus.is_some() {
         SHARE_FOCUSED
     } else {
         SHARE
     };
-    (room * share / (1.0 + share)).max(CALL_LEAST)
+    fit_height(room, room * share / (1.0 + share))
+}
+
+fn fit_height(room: f32, height: f32) -> f32 {
+    height.clamp(CALL_LEAST, (room - MESSAGES_LEAST).max(CALL_LEAST))
+}
+
+pub(crate) fn available(app: &App) -> f32 {
+    app.window.height - crate::header::HEIGHT - 1.0 - 2.0 * app.themes.glass_gap(&app.theme.id)
+}
+
+pub(super) fn dragged_height(app: &App, height: f32) -> f32 {
+    fit_height(
+        crate::composer::composer_top(app) - (app.window.height - available(app)),
+        height,
+    )
 }
 
 /// The DM's call above its messages, while it shows.
 pub fn dm_call_view(app: &App) -> Option<Element<'_, Message>> {
     let room = dm_call_shown(app)?;
-    let below_header = app.window.height - crate::header::HEIGHT - 1.0;
+    let below_header = available(app);
     let height = dm_panel_height(app, below_header);
     let body = if crate::call::stage::voice_here(app) {
         crate::call::stage::call_panel(app)
@@ -80,14 +100,42 @@ pub fn dm_call_view(app: &App) -> Option<Element<'_, Message>> {
     };
     let theme = &app.theme;
     let stage = theme.stage;
+    let panel = column![
+        container(body)
+            .width(Length::Fill)
+            .height(height - 1.0)
+            .style(move |_| fill(stage)),
+        controls::bar(
+            if app.call.panel.is_some() {
+                theme.accent
+            } else {
+                theme.edge
+            },
+            Length::Fill,
+            1
+        ),
+    ];
+    if !crate::call::stage::voice_here(app) {
+        return Some(panel.into());
+    }
+    let grip = mouse_area(
+        container(Space::new())
+            .id("dm-call-grip")
+            .width(Length::Fill)
+            .height(GRIP),
+    )
+    .on_press(Message::Call(Event::PanelGrab))
+    .on_double_click(Message::Call(Event::PanelReset))
+    .interaction(iced::mouse::Interaction::ResizingVertically);
     Some(
-        column![
-            container(body)
+        stack![
+            panel,
+            container(grip)
                 .width(Length::Fill)
-                .height(height - 1.0)
-                .style(move |_| fill(stage)),
-            controls::bar(theme.edge, Length::Fill, 1),
+                .height(height)
+                .align_y(Alignment::End)
         ]
+        .height(height)
         .into(),
     )
 }
