@@ -170,7 +170,7 @@ fn closing_with_a_tray_drops_the_window_and_the_tray_brings_it_back() {
 }
 
 #[test]
-fn checking_for_updates_from_the_tray_keeps_the_window_closed() {
+fn checking_for_updates_from_the_tray_opens_the_window_with_feedback() {
     let (mut app, _folder) = preview();
     with_tray(&mut app, true);
     let id = app.shell.window.expect("the window");
@@ -179,7 +179,8 @@ fn checking_for_updates_from_the_tray_keeps_the_window_closed() {
 
     heard(&mut app, Heard::Tray(TrayChoice::CheckForUpdates));
 
-    assert!(app.shell.window.is_none());
+    assert!(app.shell.window.is_some());
+    assert!(app.tray_update.is_some());
     assert!(!app.win.settings.is_open());
 }
 
@@ -1382,4 +1383,69 @@ fn under_the_desktops_title_bar_discords_bar_stays_without_moving_the_window() {
     app.shell.bar_under_frame = false;
     window_bar::fit_window(&mut app);
     assert_eq!(app.window.height, frame.height);
+}
+
+#[test]
+fn tray_download_shows_progress_then_waits_for_restart() {
+    use crate::{
+        desktop::{Offered, UpdateChoices, UpdateStatus, Updates, UpdatesShown},
+        updates::{Banner, follow_tray},
+    };
+    use std::cell::Cell;
+    #[derive(Default)]
+    struct Mock {
+        shown: UpdatesShown,
+        started: Cell<usize>,
+        ready: bool,
+    }
+    impl Updates for Mock {
+        fn look(&self) {}
+        fn shown(&self, _: &UpdateChoices) -> UpdatesShown {
+            self.shown.clone()
+        }
+        fn installing(&self) -> bool {
+            self.shown.installing
+        }
+        fn offered(&self, _: &UpdateChoices) -> Option<Offered> {
+            None
+        }
+        fn install(&self, _: &UpdateChoices) {
+            self.started.set(self.started.get() + 1);
+        }
+        fn cancel(&self) {}
+        fn ready(&self) -> bool {
+            self.ready
+        }
+    }
+    let (mut app, _folder) = preview();
+    app.layout.prefs.auto_install_plugins_build = false;
+    app.layout.prefs.notifications = Some(false);
+    app.tray_update = Some(Banner::Checking);
+    let mut mock = Mock::default();
+    mock.shown.status = UpdateStatus::Available;
+    mock.shown.can_install = true;
+    follow_tray(&mut app, &mock);
+    assert_eq!(mock.started.get(), 1);
+    mock.shown.installing = true;
+    mock.shown.install_text = "Downloading 48%".into();
+    mock.shown.can_cancel = true;
+    follow_tray(&mut app, &mock);
+    assert!(shows(&app, "Downloading 48%"));
+    assert!(shows(&app, "Cancel"));
+    mock.ready = true;
+    follow_tray(&mut app, &mock);
+    assert!(shows(&app, "Update and restart"));
+    assert!(shows(&app, "Later"));
+    assert_eq!(mock.started.get(), 1);
+    mock.ready = false;
+    mock.shown = UpdatesShown {
+        status: UpdateStatus::Current,
+        ..Default::default()
+    };
+    follow_tray(&mut app, &mock);
+    assert!(shows(&app, "You're up to date."));
+    mock.shown.status = UpdateStatus::Failed;
+    mock.shown.error = "offline".into();
+    follow_tray(&mut app, &mock);
+    assert!(shows(&app, "Retry"));
 }

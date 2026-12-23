@@ -608,9 +608,10 @@ fn install_offer(release: &Release) -> (bool, String) {
 impl yapfast_iced::Updates for Shell {
     fn look(&self) {
         let mut updating = self.lock_updates();
-        if updating.checking {
+        if updating.checking || updating.installing.is_some() || updating.prepared.is_some() {
             return;
         }
+        updating.install_error.clear();
         updating.checking = true;
         let (shared, tell) = (self.updates.clone(), self.tell.get().cloned());
         updating.look = Some(self.runtime.spawn(async move {
@@ -656,7 +657,11 @@ impl yapfast_iced::Updates for Shell {
                 None | Some(Outcome::UpToDate) => UpdateStatus::Current,
                 Some(Outcome::FromSource) => UpdateStatus::Source,
                 Some(Outcome::Available(release)) => {
-                    let (can_install, note) = install_offer(&release);
+                    let (can_install, note) = if shown.installing {
+                        (false, String::new())
+                    } else {
+                        install_offer(&release)
+                    };
                     shown.can_install = can_install && updating.installing.is_none();
                     shown.install_note = note;
                     shown.latest = release.tag;
@@ -685,7 +690,7 @@ impl yapfast_iced::Updates for Shell {
             };
             shown.can_cancel = matches!(stage, Stage::Starting | Stage::Downloading);
         } else if updating.prepared.is_some() {
-            (shown.install_text, shown.install_progress) = (tr("Restarting…").to_owned(), 1.0);
+            (shown.install_text, shown.install_progress) = (tr("Update ready").to_owned(), 1.0);
         }
         shown
     }
@@ -773,6 +778,11 @@ impl yapfast_iced::Updates for Shell {
 
     fn cancel(&self) {
         let mut updating = self.lock_updates();
+        if updating.prepared.take().is_some() {
+            drop(updating);
+            self.tell(Heard::Updates);
+            return;
+        }
         let Some(installing) = &updating.installing else {
             return;
         };

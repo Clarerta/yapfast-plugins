@@ -93,6 +93,7 @@ pub struct App {
     /// A look at the releases nobody asked for is under way, whose newer
     /// release a notification tells of (`settings/updates.rs`).
     pub announce_updates: bool,
+    pub tray_update: Option<crate::updates::Banner>,
     /// What lives only as long as the window, torn down with it.
     pub win: Window,
     /// What's under the pointer, part by part.
@@ -403,6 +404,7 @@ impl App {
             mentions_seen: Default::default(),
             bar_drag: Default::default(),
             announce_updates: false,
+            tray_update: None,
             win: Window::new(crate::pictures::Pictures::new(fitter), theme_icons),
             pointed: Pointed::default(),
             privacy: crate::privacy::Privacy::at_start(&layout.streamer_mode),

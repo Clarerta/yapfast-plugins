@@ -10674,3 +10674,15 @@ msgstr ""
 #: crates/yapfast-iced/src/settings/pages/plugins.rs
 msgid "Paste a Git URL to review the plugin before installation."
 msgstr ""
+
+#: crates/yapfast-iced/src/updates.rs
+msgid "Updates unavailable"
+msgstr ""
+
+#: crates/yapfast-iced/src/updates.rs
+msgid "Update ready"
+msgstr ""
+
+#: crates/yapfast-iced/src/updates.rs
+msgid "Later"
+msgstr ""

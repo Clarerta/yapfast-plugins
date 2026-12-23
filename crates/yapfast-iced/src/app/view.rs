@@ -919,6 +919,9 @@ impl App {
         if let Some(prompt) = crate::mfa::view(&self.mfa, self.ctx()) {
             layers = layers.push(self.popup(L(Layer::Mfa), prompt));
         }
+        if let Some(banner) = crate::updates::banner(self) {
+            layers = layers.push(banner);
+        }
         // A theme on trial's banner, over everything as Slint's is.
         if let Some(banner) = crate::settings::trial_banner(self.ctx()) {
             layers = layers.push(banner);

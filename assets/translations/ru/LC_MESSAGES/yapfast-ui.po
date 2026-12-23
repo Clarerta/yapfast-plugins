@@ -10706,3 +10706,15 @@ msgstr "Сторонних плагинов пока нет. Встроенны�
 #: crates/yapfast-iced/src/settings/pages/plugins.rs
 msgid "Paste a Git URL to review the plugin before installation."
 msgstr "Вставьте ссылку на Git-репозиторий, чтобы проверить плагин перед установкой."
+
+#: crates/yapfast-iced/src/updates.rs
+msgid "Updates unavailable"
+msgstr "Проверка обновлений недоступна"
+
+#: crates/yapfast-iced/src/updates.rs
+msgid "Update ready"
+msgstr "Обновление готово"
+
+#: crates/yapfast-iced/src/updates.rs
+msgid "Later"
+msgstr "Позже"

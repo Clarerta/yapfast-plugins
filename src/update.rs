@@ -461,6 +461,7 @@ pub(crate) fn client() -> Result<reqwest::Client, String> {
 pub async fn check() -> Result<Vec<Release>, String> {
     let response = client()?
         .get(RELEASES)
+        .header("Cache-Control", "no-cache")
         .header("Accept", "application/vnd.github+json")
         .timeout(std::time::Duration::from_secs(20))
         .send()

@@ -28,6 +28,9 @@ pub enum Event {
     /// Six hours went by.
     Due,
     CheckNow,
+    TrayRetry,
+    Dismiss,
+    Restart,
     Install,
     Cancel,
     Skip,
@@ -70,6 +73,13 @@ pub fn updates_heard(app: &mut App) -> Task<Message> {
     let Some(updates) = desktop::desktop().updates() else {
         return Task::none();
     };
+    if matches!(
+        app.tray_update,
+        Some(Banner::Checking | Banner::Downloading(..) | Banner::Ready)
+    ) {
+        follow_tray(app, updates);
+        return Task::none();
+    }
     if updates.ready() {
         tracing::info!("the update is ready; ending to finish it");
         crate::exit_for(crate::Exit::Update);
@@ -103,6 +113,12 @@ fn announce_update(app: &mut App, offered: Option<desktop::Offered>) {
     let Some(offered) = offered.filter(|offered| !offered.skipped) else {
         return;
     };
+    if app.tray_update.is_none() {
+        app.tray_update = Some(Banner::Offer(i18n::fill(
+            tr("Yapfast {} is available."),
+            &[&offered.tag],
+        )));
+    }
     let prefs = &mut app.layout.prefs;
     if prefs.announced_update.as_deref() == Some(offered.tag.as_str()) {
         return;
@@ -136,15 +152,36 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
     };
     let choices = update_choices(app);
     match event {
+        Event::TrayRetry => tray_check(app),
+        Event::Dismiss => {
+            if matches!(app.tray_update.take(), Some(Banner::Ready)) {
+                updates.cancel();
+            }
+        }
+        Event::Restart => {
+            if updates.ready() {
+                crate::exit_for(crate::Exit::Update);
+                return app.quit();
+            }
+        }
         Event::Due => {
             if app.layout.prefs.checks_updates() {
                 look_for_updates(app, true);
             }
         }
         Event::CheckNow => look_for_updates(app, false),
-        Event::Install => updates.install(&choices),
-        Event::Cancel => updates.cancel(),
+        Event::Install => {
+            app.tray_update = None;
+            updates.install(&choices);
+        }
+        Event::Cancel => {
+            updates.cancel();
+            if !updates.installing() {
+                app.tray_update = None;
+            }
+        }
         Event::Skip => {
+            app.tray_update = None;
             if let Some(offered) = updates.offered(&choices).filter(|offered| !offered.skipped) {
                 crate::layout::store(app.client.root(), "skipped_update", &offered.tag);
                 app.layout.prefs.skipped_update = Some(offered.tag);
@@ -161,7 +198,8 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
 
 /// An update downloads: About shows how far, a few times a second.
 pub fn updates_installing(app: &App) -> bool {
-    app.win.settings.is_open()
+    (app.win.settings.is_open() || matches!(app.tray_update, Some(Banner::Downloading(..))))
+        && !matches!(app.tray_update, Some(Banner::Ready))
         && desktop::desktop()
             .updates()
             .is_some_and(|updates| updates.installing())
@@ -170,4 +208,139 @@ pub fn updates_installing(app: &App) -> bool {
 /// Settings on About, as the release's notification opens it.
 pub fn open_about(app: &mut App) -> Task<Message> {
     app.open_settings(Section::About)
+}
+
+/// Explicit tray checks are independent of timed notifications and their
+/// once-per-version suppression. A download never restarts a call on its own.
+#[derive(Debug)]
+pub enum Banner {
+    Checking,
+    Offer(String),
+    Downloading(String, bool),
+    Ready,
+    Result(String, bool),
+}
+
+pub fn tray_check(app: &mut App) {
+    app.announce_updates = false;
+    let Some(updates) = desktop::desktop().updates() else {
+        app.tray_update = Some(Banner::Result(tr("Updates unavailable").to_owned(), false));
+        return;
+    };
+    app.tray_update = Some(Banner::Checking);
+    if updates.installing() {
+        follow_tray(app, updates);
+    } else {
+        updates.look();
+    }
+}
+
+pub(crate) fn follow_tray(app: &mut App, updates: &dyn desktop::Updates) {
+    let choices = update_choices(app);
+    let shown = updates.shown(&choices);
+    let banner = if updates.ready() {
+        Banner::Ready
+    } else if shown.installing {
+        Banner::Downloading(shown.install_text, shown.can_cancel)
+    } else if !shown.install_error.is_empty() {
+        Banner::Result(
+            i18n::fill(tr("Couldn't update: {}"), &[&shown.install_error]),
+            true,
+        )
+    } else {
+        match shown.status {
+            UpdateStatus::Checking => Banner::Checking,
+            UpdateStatus::Available
+                if shown.can_install && matches!(app.tray_update, Some(Banner::Checking)) =>
+            {
+                app.tray_update = Some(Banner::Downloading(tr("Preparing…").to_owned(), false));
+                updates.install(&choices);
+                return;
+            }
+            UpdateStatus::Available => Banner::Result(shown.install_note, true),
+            UpdateStatus::Current => Banner::Result(tr("You're up to date.").to_owned(), false),
+            UpdateStatus::Failed => Banner::Result(
+                i18n::fill(tr("Couldn't check for updates: {}"), &[&shown.error]),
+                true,
+            ),
+            UpdateStatus::Skipped => Banner::Result(
+                i18n::fill(
+                    tr("You skipped {}. We'll tell you about the next one."),
+                    &[&shown.latest],
+                ),
+                false,
+            ),
+            _ => Banner::Result(tr("Updates unavailable").to_owned(), false),
+        }
+    };
+    app.tray_update = Some(banner);
+}
+
+pub fn banner(app: &App) -> Option<iced::Element<'_, Message>> {
+    use crate::controls::{Kind, action};
+    use iced::{
+        Alignment, Length,
+        widget::{container, opaque, row, text},
+    };
+    let theme = &app.theme;
+    let state = app.tray_update.as_ref()?;
+    let label = match state {
+        Banner::Checking => tr("Checking for updates…"),
+        Banner::Offer(s) | Banner::Downloading(s, _) | Banner::Result(s, _) => s.as_str(),
+        Banner::Ready => tr("Update ready"),
+    };
+    let button =
+        |label, kind, event| action(theme, label, kind, Some(Message::Updates(event))).small();
+    let mut line = row![text(label).size(14).color(theme.text).width(Length::Fill)]
+        .align_y(Alignment::Center)
+        .spacing(8);
+    match state {
+        Banner::Offer(_) => {
+            line = line
+                .push(button(tr("Download"), Kind::Primary, Event::TrayRetry))
+                .push(button(tr("Later"), Kind::Plain, Event::Dismiss));
+        }
+        Banner::Checking | Banner::Downloading(_, false) => {}
+        Banner::Downloading(_, true) => {
+            line = line.push(button(tr("Cancel"), Kind::Plain, Event::Cancel))
+        }
+        Banner::Ready => {
+            line = line
+                .push(button(
+                    tr("Update and restart"),
+                    Kind::Primary,
+                    Event::Restart,
+                ))
+                .push(button(tr("Later"), Kind::Plain, Event::Dismiss));
+        }
+        Banner::Result(_, error) => {
+            if *error {
+                line = line.push(button(tr("Retry"), Kind::Primary, Event::TrayRetry));
+            }
+            line = line.push(button(tr("Close"), Kind::Plain, Event::Dismiss));
+        }
+    }
+    let note = container(line)
+        .width(Length::Fill)
+        .max_width(560)
+        .padding([10, 14])
+        .style(move |_| iced::widget::container::Style {
+            shadow: theme.surface_shadow("toast", crate::style::raised_shadow()),
+            border: iced::Border::default()
+                .rounded(10)
+                .width(1)
+                .color(theme.accent),
+            ..crate::style::rounded(theme.raised, 10)
+        });
+    Some(
+        container(opaque(note))
+            .center_x(Length::Fill)
+            .padding(iced::Padding {
+                top: crate::window_bar::bar_height(app) + 12.0,
+                right: 12.0,
+                bottom: 0.0,
+                left: 12.0,
+            })
+            .into(),
+    )
 }

@@ -585,11 +585,10 @@ impl App {
                 self.client.dispatch(Action::Voice(voice::Command::Leave));
                 self.sync()
             }
-            // About isn't open to show what the look finds, so a newer
-            // release is told of in a notification, as a timed look does.
             Heard::Tray(TrayChoice::CheckForUpdates) => {
-                crate::updates::look_for_updates(self, true);
-                Task::none()
+                self.shell.token = desktop::desktop().tray_token();
+                crate::updates::tray_check(self);
+                self.open_window()
             }
             Heard::Tray(TrayChoice::Restart) => self.restart(),
             Heard::Tray(TrayChoice::Quit) => self.quit(),
