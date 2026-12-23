@@ -219,6 +219,10 @@ pub fn target(release: &Release) -> Result<Target, String> {
     let program = std::env::current_exe().map_err(|error| error.to_string())?;
     let appimage = std::env::var_os("APPIMAGE").map(PathBuf::from);
     let mut source = super::source();
+    #[cfg(windows)]
+    if source == Source::Other && !program.with_file_name("unins000.exe").exists() {
+        return portable_target(release, &program);
+    }
     // An install the person put in a folder of their choosing is still the
     // installer's, which its uninstaller beside the program shows.
     if cfg!(windows)
@@ -230,6 +234,26 @@ pub fn target(release: &Release) -> Result<Target, String> {
         source = Source::Installer;
     }
     target_for(release, source, &program, appimage.as_deref(), FLAVOUR)
+}
+
+#[cfg(windows)]
+fn portable_target(release: &Release, program: &Path) -> Result<Target, String> {
+    let dir = program.parent().ok_or("Missing program directory")?;
+    let asset = release
+        .assets
+        .iter()
+        .find(|a| a.name == "yapfast.exe")
+        .ok_or("No portable Windows build in this release")?;
+    sums_of(release).ok_or("Missing SHA256SUMS.txt")?;
+    signature_of(release).ok_or(tr(UNSIGNED))?;
+    if !writable(dir) {
+        return Err(tr("Yapfast can't write to its own folder.").into());
+    }
+    Ok(Target::Installer {
+        asset: asset.clone(),
+        program: program.to_owned(),
+        download_dir: dir.to_owned(),
+    })
 }
 
 /// Whether a file can be made in `folder`.
@@ -407,11 +431,14 @@ fn hex(bytes: &[u8]) -> String {
 
 /// Runs the downloaded AppImage's `--smoke-test` to see that it starts here,
 /// giving up after a minute.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn smoke_test(program: &Path) -> Result<(), String> {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(program, std::fs::Permissions::from_mode(0o755))
-        .map_err(|error| error.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(program, std::fs::Permissions::from_mode(0o755))
+            .map_err(|error| error.to_string())?;
+    }
     let mut child = std::process::Command::new(program)
         .arg("--smoke-test")
         .stdin(std::process::Stdio::null())
@@ -438,6 +465,11 @@ fn smoke_test(program: &Path) -> Result<(), String> {
 /// What [`prepare`] left ready, for the program to finish once it has quit.
 #[derive(Debug)]
 pub enum Prepared {
+    #[cfg(windows)]
+    Portable {
+        staged: tempfile::TempPath,
+        program: PathBuf,
+    },
     /// The AppImage was replaced; start this file.
     #[cfg_attr(not(unix), allow(dead_code, reason = "only Unix replaces an AppImage"))]
     Replaced(PathBuf),
@@ -503,6 +535,20 @@ pub async fn prepare(
                 let _ = (runtime, current);
                 Err(tr("AppImages are for Linux.").into())
             }
+        }
+        #[cfg(windows)]
+        Target::Installer { program, asset, .. } if asset.name == "yapfast.exe" => {
+            progress.stage(Stage::Testing)?;
+            let path = part.to_path_buf();
+            runtime
+                .spawn_blocking(move || smoke_test(&path))
+                .await
+                .map_err(|e| e.to_string())??;
+            progress.stage(Stage::Installing)?;
+            Ok(Prepared::Portable {
+                staged: part,
+                program: program.clone(),
+            })
         }
         Target::Installer { program, .. } => {
             progress.stage(Stage::Installing)?;
@@ -685,6 +731,21 @@ mod tests {
                 asset("SHA256SUMS.txt.minisig"),
             ],
         }
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn portable_update_requires_worker_bundle_and_signed_sums() {
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("yapfast.exe");
+        let mut r = release();
+        assert!(portable_target(&r, &program).is_err());
+        r.assets.push(asset("yapfast.exe"));
+        let target = portable_target(&r, &program).unwrap();
+        assert_eq!(target.asset().name, "yapfast.exe");
+        assert_eq!(target.staging_dir(), dir.path());
+        r.assets.retain(|a| a.name != signature::FILE);
+        assert!(portable_target(&r, &program).is_err());
     }
 
     #[test]
@@ -1145,4 +1206,53 @@ mod tests {
             }
         }
     }
+}
+
+/// Both paths are on one volume. Keep the old image until the replacement
+/// has launched. Never overwrite an unrelated file at a fixed backup path.
+#[cfg(windows)]
+pub fn replace_portable(
+    staged: &Path,
+    program: &Path,
+    launch: impl Fn(&Path) -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    use std::fs;
+    let dir = program
+        .parent()
+        .ok_or_else(|| anyhow::anyhow!("no program folder"))?;
+    let backup = tempfile::Builder::new()
+        .prefix(".yapfast-rollback-")
+        .tempdir_in(dir)?;
+    let old = backup.path().join("previous.exe");
+    fs::rename(program, &old)?;
+    let backup = backup.keep();
+    let result = fs::rename(staged, program)
+        .map_err(anyhow::Error::from)
+        .and_then(|_| launch(program));
+    if let Err(error) = result {
+        fs::rename(&old, program)
+            .map_err(|e| anyhow::anyhow!("{error}; restore from {}: {e}", old.display()))?;
+        let _ = fs::remove_dir(backup);
+        return Err(error);
+    }
+    // A running image may stay locked until this process has exited.
+    if fs::remove_file(old).is_ok() {
+        let _ = fs::remove_dir(backup);
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+fn portable_swap_rolls_back_a_failed_launch() {
+    let dir = tempfile::tempdir().unwrap();
+    let exe = dir.path().join("yapfast.exe");
+    let staged = dir.path().join("staged.exe");
+    std::fs::write(&exe, b"old").unwrap();
+    std::fs::write(&staged, b"new").unwrap();
+    assert!(replace_portable(&staged, &exe, |_| anyhow::bail!("launch failed")).is_err());
+    assert_eq!(std::fs::read(&exe).unwrap(), b"old");
+    std::fs::write(&staged, b"new").unwrap();
+    replace_portable(&staged, &exe, |_| Ok(())).unwrap();
+    assert_eq!(std::fs::read(&exe).unwrap(), b"new");
 }

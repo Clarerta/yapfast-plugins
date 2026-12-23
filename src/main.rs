@@ -96,6 +96,13 @@ fn main() -> Result<()> {
         );
         return Ok(());
     }
+    #[cfg(all(windows, feature = "plugins", portable_helper))]
+    if !matches!(
+        std::env::args().nth(1).as_deref(),
+        Some("--version" | "--help")
+    ) {
+        yapfast_core::portable_helper(include_bytes!(env!("YAPFAST_EMBEDDED_HELPER")))?;
+    }
     let mut arguments: Vec<_> = std::env::args().skip(1).collect();
     // `yapfast theme check | install | new | export`: a theme's tools, with
     // no window.
@@ -368,6 +375,15 @@ impl Start<'_> {
 fn finish_update(prepared: update::install::Prepared, arguments: &[String]) -> Result<()> {
     use update::install::Prepared;
     match prepared {
+        #[cfg(windows)]
+        Prepared::Portable { staged, program } => {
+            let launch = |path: &std::path::Path| relaunch_program(path, arguments, None, None);
+            if let Err(error) = update::install::replace_portable(&staged, &program, launch) {
+                tracing::error!(%error, "portable update failed");
+                return launch(&program);
+            }
+            Ok(())
+        }
         Prepared::Replaced(program) => relaunch_program(&program, arguments, None, None),
         Prepared::Installer {
             mut installer,

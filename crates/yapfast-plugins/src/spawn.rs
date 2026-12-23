@@ -848,6 +848,54 @@ pub fn command(program: &Path) -> Command {
     command
 }
 
+#[cfg(windows)]
+static PORTABLE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Portable releases carry the matching worker. Give it a content-specific
+/// name so running workers and older installations can coexist.
+#[cfg(windows)]
+pub fn portable_helper(bytes: &[u8]) -> Result<()> {
+    let path = unpack_worker(&running_dir()?, bytes)?;
+    PORTABLE
+        .set(path)
+        .map_err(|_| anyhow::anyhow!("worker already configured"))
+}
+
+#[cfg(windows)]
+fn unpack_worker(dir: &Path, bytes: &[u8]) -> Result<PathBuf> {
+    use sha2::{Digest, Sha256};
+    use std::io::Write;
+    let digest: String = Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let path = dir.join(format!("yapfast-plugins-{digest}.exe"));
+    if std::fs::read(&path).is_ok_and(|content| content == bytes) {
+        return Ok(path);
+    }
+    let mut staged = tempfile::NamedTempFile::new_in(dir)?;
+    staged.write_all(bytes)?;
+    staged.as_file().sync_all()?;
+    if let Err(e) = staged.persist(&path)
+        && !std::fs::read(&path).is_ok_and(|content| content == bytes)
+    {
+        return Err(e.error.into());
+    }
+    Ok(path)
+}
+
+#[test]
+#[cfg(windows)]
+fn portable_worker_repairs_and_keeps_other_versions() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = unpack_worker(dir.path(), b"first").unwrap();
+    std::fs::write(&a, b"broken").unwrap();
+    assert_eq!(unpack_worker(dir.path(), b"first").unwrap(), a);
+    let b = unpack_worker(dir.path(), b"second").unwrap();
+    assert_ne!(a, b);
+    assert_eq!(std::fs::read(a).unwrap(), b"first");
+}
+
 /// Where the helper should be, whether or not it is there.
 ///
 /// `YAPFAST_PLUGINS` names it outright, which is how a build of the helper in a
@@ -864,6 +912,10 @@ pub fn program() -> Result<PathBuf> {
             );
         }
         return Ok(program);
+    }
+    #[cfg(windows)]
+    if let Some(path) = PORTABLE.get() {
+        return Ok(path.clone());
     }
     let beside = running_dir()?.join(PROGRAM);
     if !beside.is_file() {

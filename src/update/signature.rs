@@ -28,15 +28,11 @@ pub struct Keys {
     pub nightly: &'static [&'static str],
 }
 
-/// The keys built in. The stable list has the key in use and a backup kept
-/// apart from it, for when the first is lost.
+/// Only this fork's release signer may install a portable update.
 #[cfg(not(test))]
 pub const KEYS: Keys = Keys {
-    stable: &[
-        include_str!("../../packaging/keys/stable.pub"),
-        include_str!("../../packaging/keys/stable-backup.pub"),
-    ],
-    nightly: &[include_str!("../../packaging/keys/nightly.pub")],
+    stable: &[include_str!("../../packaging/keys/plugins.pub")],
+    nightly: &[],
 };
 
 /// The tests' own keys, which `testdata/sign` signs with.

@@ -458,7 +458,8 @@ pub struct Prefs {
     pub blocked_games: Vec<BlockedGame>,
     /// About: looking for releases, nightlies among them, the release
     /// skipped, and the last told of in a notification.
-    pub check_for_updates: bool,
+    pub check_for_updates: Option<bool>,
+    pub auto_install_plugins_build: bool,
     pub update_nightlies: bool,
     pub skipped_update: Option<String>,
     pub announced_update: Option<String>,
@@ -1376,5 +1377,12 @@ impl Prefs {
             ignore_own: self.message_log_own.unwrap_or(false),
             ignore_bots: self.message_log_bots.unwrap_or(false),
         }
+    }
+}
+
+impl Prefs {
+    pub fn checks_updates(&self) -> bool {
+        self.check_for_updates
+            .unwrap_or(cfg!(windows) && option_env!("YAPFAST_PORTABLE_CHECKS").is_some())
     }
 }

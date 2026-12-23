@@ -99,6 +99,8 @@ pub mod stream_worker;
 pub mod theme;
 #[cfg(feature = "plugins")]
 pub use yapfast_plugins::tweaks;
+#[cfg(all(windows, feature = "plugins"))]
+pub use yapfast_plugins::spawn::portable_helper;
 
 pub mod themes;
 #[cfg(feature = "discord")]

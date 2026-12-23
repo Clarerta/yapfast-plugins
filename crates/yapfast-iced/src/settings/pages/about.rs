@@ -76,8 +76,8 @@ impl<'a> Page<'a> {
             .push(
                 self.switch(
                     Key::CheckUpdates,
-                    prefs.check_for_updates,
-                    Some(pref(Pref::CheckUpdates(!prefs.check_for_updates))),
+                    prefs.checks_updates(),
+                    Some(pref(Pref::CheckUpdates(!prefs.checks_updates()))),
                 )
                 .view(look),
             )
@@ -86,16 +86,25 @@ impl<'a> Page<'a> {
                     Key::Nightlies,
                     prefs.update_nightlies,
                     prefs
-                        .check_for_updates
+                        .checks_updates()
                         .then(|| pref(Pref::Nightlies(!prefs.update_nightlies))),
                 )
-                .off((!prefs.check_for_updates).then_some(tr("Update checks are turned off.")))
+                .off((!prefs.checks_updates()).then_some(tr("Update checks are turned off.")))
                 .view(look),
             )
             .push(
                 form::setting(tr("Install updates automatically"))
-                    .off(Some(tr("Not available yet.")))
-                    .switch(theme, false, None)
+                    .off(
+                        (!prefs.checks_updates() || !cfg!(windows))
+                            .then_some(tr("Update checks are turned off.")),
+                    )
+                    .switch(
+                        theme,
+                        prefs.auto_install_plugins_build,
+                        (prefs.checks_updates() && cfg!(windows)).then(|| {
+                            pref(Pref::AutoInstallBuild(!prefs.auto_install_plugins_build))
+                        }),
+                    )
                     .view(look),
             );
         let ink = crate::theme::rgb(theme.text);

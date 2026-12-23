@@ -2,8 +2,8 @@
 //! (`desktop.rs`); this asks for a look when the check is turned on, on
 //! Check now, once at start with the check on and every six hours after,
 //! shows what it found, and tells of a newer release once in a
-//! notification that opens About. Nothing installs unless Update and
-//! restart is pressed; once the update is ready, the window ends so `main`
+//! notification that opens About. Automatic installs require opting in.
+//! Once the update is ready, the window ends so `main`
 //! can finish it. It runs with Settings closed; About only shows it
 //! (`settings/updates.rs`).
 
@@ -78,7 +78,21 @@ pub fn updates_heard(app: &mut App) -> Task<Message> {
     let choices = update_choices(app);
     if app.announce_updates && updates.shown(&choices).status != UpdateStatus::Checking {
         app.announce_updates = false;
-        announce_update(app, updates.offered(&choices));
+        let shown = updates.shown(&choices);
+        if cfg!(windows)
+            && app.layout.prefs.auto_install_plugins_build
+            && app.layout.prefs.checks_updates()
+            && !app.client.state().preview
+            && !app.client.state().voice.active()
+            && shown.status == UpdateStatus::Available
+            && shown.can_install
+            && !shown.installing
+            && shown.install_error.is_empty()
+        {
+            updates.install(&choices);
+        } else {
+            announce_update(app, updates.offered(&choices));
+        }
     }
     Task::none()
 }
@@ -123,7 +137,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
     let choices = update_choices(app);
     match event {
         Event::Due => {
-            if app.layout.prefs.check_for_updates {
+            if app.layout.prefs.checks_updates() {
                 look_for_updates(app, true);
             }
         }

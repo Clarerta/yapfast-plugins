@@ -6,6 +6,14 @@ use std::{env, fs, io, path::PathBuf, process::Command};
 fn main() -> io::Result<()> {
     println!("cargo:rerun-if-changed=build.rs");
     build_info();
+    println!("cargo:rerun-if-env-changed=YAPFAST_PORTABLE_HELPER");
+    println!("cargo:rustc-check-cfg=cfg(portable_helper)");
+    if let Some(path) = env::var_os("YAPFAST_PORTABLE_HELPER") {
+        let path = PathBuf::from(path).canonicalize()?;
+        println!("cargo:rerun-if-changed={}", path.display());
+        println!("cargo:rustc-env=YAPFAST_EMBEDDED_HELPER={}", path.display());
+        println!("cargo:rustc-cfg=portable_helper");
+    }
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         println!("cargo:rerun-if-changed=packaging/windows/yapfast.rc");
         println!("cargo:rerun-if-changed=packaging/windows/yapfast.manifest");
