@@ -731,6 +731,40 @@ fn the_window_size_follows_a_resize() {
     assert_eq!(app.window, size);
 }
 
+#[cfg(feature = "plugins")]
+#[test]
+fn deleted_message_has_one_local_removal_with_or_without_the_log() {
+    use crate::menus::MenuAct;
+    use std::sync::Arc;
+    use yapfast_core::chat::ChatMessage;
+
+    for logging in [false, true] {
+        let (mut app, _folder) = discord_server(0, |_, _| {});
+        app.client
+            .dispatch(Action::Navigate(Navigation::Server(SERVER.into())));
+        app.client.dispatch(Action::SelectRoom(GENERAL.into()));
+        app.layout.prefs.message_log = Some(logging);
+        super::change(&mut app, |state| {
+            state.messages = Arc::new(vec![Arc::new(ChatMessage {
+                item: "m0".into(),
+                body: "old text".into(),
+                author: "Sam".into(),
+                timestamp: 1,
+                deleted: true,
+                ..Default::default()
+            })]);
+        });
+        let _ = crate::menus::open_menu(&mut app, 0, Point::new(400.0, 300.0));
+        let menu = app.win.menu.as_ref().unwrap();
+        assert_eq!(
+            menu.rows.iter().map(|row| &row.act).collect::<Vec<_>>(),
+            [&MenuAct::CopyText, &MenuAct::CopyId, &MenuAct::HideDeleted]
+        );
+        let _ = crate::menus::choose(&mut app, 2);
+        assert!(app.client.state().messages.is_empty());
+    }
+}
+
 #[test]
 fn a_messages_menu_takes_its_apps_in_place_once_they_come() {
     use std::sync::Arc;

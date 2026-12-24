@@ -881,6 +881,44 @@ fn right_clicking_the_soundboard_opens_its_volume_alone() {
     assert_eq!(app.call.soundboard_volume, None);
 }
 
+#[test]
+fn the_dock_shortens_a_long_stream_destination() {
+    use iced::Settings;
+    use iced_test::{Simulator, selector::Candidate};
+    use std::sync::Arc;
+    use yapfast_core::frames::Frames;
+
+    let (mut app, _folder, _) = in_call();
+    app.layout.sidebar_width = Some(280.0);
+    super::change(&mut app, |state| {
+        state.voice.name = "Long group name ".repeat(20);
+        state.voice.sharing = Some(voice::Sharing {
+            phase: voice::SharePhase::Live,
+            gpu_encoding_fallback: false,
+            resolution: Default::default(),
+            source_size: None,
+            source_title: Some("Screen 1".into()),
+            frames: Arc::new(Frames::create(16, 16).unwrap()),
+            viewers: vec![],
+        });
+    });
+    let mut ui = Simulator::with_size(Settings::default(), app.shell.frame, app.view());
+    let mut found = false;
+    let _ = ui.find(|candidate: Candidate<'_>| {
+        if let Candidate::Text {
+            content, bounds, ..
+        } = candidate
+            && content.starts_with("Streaming to")
+        {
+            assert!(bounds.width <= 280.0);
+            assert!(content.ends_with('…'), "{content}");
+            found = true;
+        }
+        None::<()>
+    });
+    assert!(found, "stream destination in the dock");
+}
+
 /// In a narrow sidebar the dock's status gives way to its clock: the clock
 /// stays whole in the dock, with the status ending before it.
 #[test]
@@ -2397,6 +2435,22 @@ fn several_streams_watched_share_the_stage_and_only_those_in_sight_decode() {
         state.voice.watching = vec![bob_watched];
     });
     assert_eq!(app.call.focus, Some(Focus::Stream(bob.into())));
+    // The large stream must not consume Bob's place in the row.
+    let (slots, large, tiles, _) = crate::call::stage::stage(&app);
+    let large = large.unwrap();
+    let people = app.client.state().voice.participants.len();
+    assert_eq!(slots.len(), people + 1);
+    let strip: Vec<_> = tiles
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| *i != large)
+        .map(|(_, rect)| rect)
+        .collect();
+    assert!(
+        strip
+            .iter()
+            .all(|tile| tile.y == strip[0].y && tile.width > 0.0)
+    );
     // Cy's beside it leaves Bob's large, and both decode for their tiles.
     let cy_watched = watching(cy, "Cy", &cy_frames);
     super::change(&mut app, move |state| state.voice.watching.push(cy_watched));

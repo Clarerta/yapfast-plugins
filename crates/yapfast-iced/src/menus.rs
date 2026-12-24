@@ -658,20 +658,14 @@ fn deleted_menu(
             rows.push(row(MenuAct::CopyText, "Copy text", Icon::Copy));
         }
         rows.push(row(MenuAct::CopyId, "Copy Message ID", Icon::Id));
-        if app.layout.prefs.message_log.unwrap_or(false) {
-            rows.push(row(
-                MenuAct::ForgetHistory,
-                "Forget this message",
-                Icon::History,
-            ));
-        }
+        let (label, icon) = if app.layout.prefs.message_log.unwrap_or(false) {
+            ("Forget this message", Icon::History)
+        } else {
+            ("Hide this deleted message", Icon::EyeOff)
+        };
         rows.push(MenuRow {
             separated: true,
-            ..row(
-                MenuAct::HideDeleted,
-                "Hide this deleted message",
-                Icon::EyeOff,
-            )
+            ..row(MenuAct::HideDeleted, label, icon)
         });
         app.win.menu = Some(Menu {
             item: Some(message.item.clone()),
@@ -1494,6 +1488,10 @@ pub fn act(
         }
         #[cfg(feature = "plugins")]
         MenuAct::HideDeleted => {
+            // The log needs the row to resolve its room before retention removes it.
+            if app.layout.prefs.message_log.unwrap_or(false) {
+                app.client.dispatch(Action::ForgetHistory(item.clone()));
+            }
             app.client
                 .dispatch(yapfast_core::application::Action::Plugin(
                     yapfast_core::application::plugins::Action::HideRetained(item),

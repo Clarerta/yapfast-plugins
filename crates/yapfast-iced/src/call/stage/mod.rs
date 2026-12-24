@@ -52,14 +52,14 @@ fn chip_width(name: &str, marks: usize, live: bool) -> f32 {
 
 /// The controls' row under the stage: 8 px over the buttons, 16 under.
 const CONTROLS_HEIGHT: f32 = 8.0 + ROUND + 16.0;
-/// The Hide/Show Members capsule (`60 × 32`), 8 px into the strip's top
+/// The Hide/Show Members capsule (`60 × 32`), above the participant row
 /// when shown, and 6 px above the bottom of the stage (14 px over the
 /// controls' buttons) when hidden.
 pub const MEMBERS_TOGGLE: &str = "stage-members-toggle";
 const MEMBERS_WIDTH: f32 = 60.0;
 const MEMBERS_HEIGHT: f32 = 32.0;
 const MEMBERS_GLYPH: u32 = 24;
-const MEMBERS_STRIP_OFFSET: f32 = 8.0;
+const MEMBERS_STRIP_OFFSET: f32 = 4.0;
 const MEMBERS_BOTTOM_GAP: f32 = 6.0;
 
 /// The open room is a voice channel: the window shows its call.
@@ -137,6 +137,9 @@ fn call_stage(app: &App) -> Stage<'_> {
     if app.call.hide_own_camera || app.call.hide_non_video {
         stage.hide_own_camera = app.call.hide_own_camera;
         stage.hide_non_video = app.call.hide_non_video;
+    }
+    if let Some(Focus::Stream(id) | Focus::Person(id)) = &app.call.focus {
+        stage.separate_stream = Some(id);
     }
     stage.disabled = Some(&app.layout.voice.video_disabled_people);
     stage
@@ -845,7 +848,8 @@ fn stage_at(app: &App, size: Size) -> Element<'_, Message> {
             .find(|&(place, _)| focused != Some(place))
             .map(|(_, bounds)| bounds.y)
     {
-        let y = (strip_top + MEMBERS_STRIP_OFFSET).clamp(0.0, (content - MEMBERS_HEIGHT).max(0.0));
+        let y = (strip_top - MEMBERS_HEIGHT - MEMBERS_STRIP_OFFSET)
+            .clamp(0.0, (content - MEMBERS_HEIGHT).max(0.0));
         layers = layers.push(pin(members_toggle(app)).x(toggle_x).y(y));
     }
     let grid = layers.width(size.width).height(content);
@@ -930,7 +934,7 @@ fn stage_tile(
     let theme = &app.theme;
     let voice = &app.client.state().voice;
     let out = popped(app);
-    let stage = Stage::of(voice).without(&out);
+    let stage = call_stage(app).without(&out);
     let size = bounds.size();
     let pointed = app.call.pointed == Some(place);
     let corners = (!full).then(|| (tile::RADIUS as u32, rgb(theme.stage)));
@@ -1010,6 +1014,7 @@ fn stage_tile(
             // Someone who shares without a camera shows the stream in
             // their tile, once it's watched; until then a click watches
             // it.
+            let compact = !large && size.height < CHIP_ROOM + 24.0;
             let streams_here = stage.stream_in_tile(person);
             let watching = watched(&person.id).filter(|_| streams_here);
             let watched = watching.is_some();
@@ -1033,7 +1038,13 @@ fn stage_tile(
                 // On a small tile the picture sits above the name's chip
                 // rather than behind it: the chip's 40 px are left free.
                 let small = size.height < 200.0;
-                let below = if small { CHIP_ROOM } else { 16.0 };
+                let below = if compact {
+                    0.0
+                } else if small {
+                    CHIP_ROOM
+                } else {
+                    16.0
+                };
                 let mut side = (size.height * 0.45).min(80.0);
                 if small {
                     side = side.min(size.height - below - 8.0).max(16.0);
@@ -1073,9 +1084,10 @@ fn stage_tile(
             let live = person.streaming && (person.local || person.video.is_none());
             let ring = speaking(person).then_some(theme.live);
             let full_stream = full && streams_here;
-            let mut tile = Tile::new(size, content, Some(ground))
-                .ring(ring.filter(|_| !full_stream))
-                .chip(app.ctx().cover(
+            let mut tile =
+                Tile::new(size, content, Some(ground)).ring(ring.filter(|_| !full_stream));
+            if !compact || pointed {
+                tile = tile.chip(app.ctx().cover(
                     crate::privacy::Detail::DisplayNames,
                     tile::chip_in(
                         app.look(),
@@ -1087,10 +1099,13 @@ fn stage_tile(
                         ring.filter(|_| full_stream),
                     ),
                 ));
+            }
             if person.local && voice.camera_phase == voice::CameraPhase::Starting {
                 tile = tile.top_left(tile::pill(tr("Starting camera..."), GLASS, Color::WHITE));
             }
-            if streams_here && !watched && size.height < 200.0 {
+            // A compact avatar is itself the watch button.
+            let show_offer = streams_here && !watched && !compact;
+            if show_offer && size.height < 200.0 {
                 // A small tile keeps its picture where its neighbours' are:
                 // Watch stream goes on the chip's line, opposite it, or as
                 // its icon alone where both don't fit.
@@ -1110,7 +1125,7 @@ fn stage_tile(
                     )
                 };
                 tile = tile.bottom_right(corner);
-            } else if streams_here && !watched {
+            } else if show_offer {
                 tile = tile.top_right(watch_offer(app, &person.id, watch_pill(app)));
             }
             tile

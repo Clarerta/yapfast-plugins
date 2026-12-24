@@ -55,6 +55,8 @@ pub enum Slot {
 pub struct Stage<'a> {
     pub participants: &'a [Participant],
     pub sharing: bool,
+    /// Keep a focused screen separate from its owner even without a camera.
+    pub separate_stream: Option<&'a str>,
     pub hide_own_camera: bool,
     pub hide_non_video: bool,
     /// Whose camera this account has disabled, by user id across devices.
@@ -81,6 +83,7 @@ impl<'a> Stage<'a> {
             sharing: voice.sharing.is_some(),
             hide_own_camera: false,
             hide_non_video: false,
+            separate_stream: None,
             disabled: None,
             out: &[],
         }
@@ -92,13 +95,17 @@ impl<'a> Stage<'a> {
     }
 
     /// Those whose streams take tiles of their own: others who share and
-    /// film. Disabling a camera leaves the stream in its own tile, even
+    /// film, or whose screen is focused. The stream stays separate even
     /// when the participant's tile is popped out.
     pub fn streams(&self) -> impl Iterator<Item = usize> + '_ {
         self.participants
             .iter()
             .enumerate()
-            .filter(|(_, person)| person.streaming && person.video.is_some() && !person.local)
+            .filter(|(_, person)| {
+                person.streaming
+                    && !person.local
+                    && (person.video.is_some() || self.separate_stream == Some(person.id.as_str()))
+            })
             .map(|(index, _)| index)
     }
 
@@ -108,6 +115,7 @@ impl<'a> Stage<'a> {
         person.streaming
             && !person.local
             && person.video.is_none()
+            && self.separate_stream != Some(person.id.as_str())
             && !self
                 .out
                 .iter()
@@ -278,7 +286,7 @@ impl<'a> Stage<'a> {
 }
 
 /// Where each tile goes on a stage of `size`, by place, with `focused`
-/// large and the others in rows beneath it, and how tall the tiles are
+/// large and the others in a single row beneath it, and how tall the tiles are
 /// together. Full screen, or with `hide_members` while a tile is large,
 /// shows the large one alone and sets every other to [`Size::ZERO`].
 pub fn tiles(
@@ -293,7 +301,7 @@ pub fn tiles(
     }
     let (gap, inset) = if full { (0.0, 0.0) } else { (GAP, INSET) };
     let (width, height) = (size.width, size.height);
-    let span = width - 2.0 * inset;
+    let span = (width - 2.0 * inset).max(0.0);
     let focusing = focused.is_some_and(|focused| focused < count);
     let alone = focusing && (full || hide_members);
     // A few people take the columns, and the size, that make their tiles
@@ -327,31 +335,25 @@ pub fn tiles(
         })
         .flatten();
     let others = count - 1;
-    let strip_width = if others == 0 {
+    // Keep every participant in a single row. Shrink gaps as well as tiles
+    // when the call is narrow, leaving most of the height for the screen.
+    let strip_columns = others.max(1);
+    let room = (height - 2.0 * inset).max(0.0);
+    let strip_gap = gap.min(span / strip_columns as f32 * 0.1);
+    let strip_width = ((span - strip_gap * (strip_columns - 1) as f32) / strip_columns as f32)
+        .min(192.0)
+        .min(room * 0.35 / ASPECT);
+    // Put the members toggle between the screen and the row, clear of avatars.
+    let strip_space = (super::MEMBERS_HEIGHT + 2.0 * super::MEMBERS_STRIP_OFFSET).min(room * 0.3);
+    let under_focus = if alone || others == 0 {
         0.0
     } else {
-        ((span - (others as f32 - 1.0) * gap) / others as f32).clamp(120.0, 192.0)
-    };
-    let strip_columns = ((span + gap) / (strip_width + gap))
-        .floor()
-        .min(others as f32)
-        .max(1.0) as usize;
-    let strip_rows = if alone || others == 0 {
-        0
-    } else {
-        others.div_ceil(strip_columns)
-    };
-    let strip_height =
-        strip_rows as f32 * strip_width * ASPECT + (strip_rows as f32 - 1.0).max(0.0) * gap;
-    let under_focus = if strip_rows > 0 {
-        gap + strip_height
-    } else {
-        0.0
+        strip_space + strip_width * ASPECT
     };
     let focus_width = if full {
         width
     } else {
-        span.min((height - 2.0 * inset - under_focus).max(160.0) / ASPECT)
+        span.min((room - under_focus).max(0.0) / ASPECT)
     };
     let focus_height = if full { height } else { focus_width * ASPECT };
     let focus_top = if full {
@@ -379,9 +381,10 @@ pub fn tiles(
     let placed = if focusing { others } else { count };
     let rows = placed.div_ceil(columns.max(1));
     let grid_height = rows as f32 * tile_height + (rows as f32 - 1.0).max(0.0) * gap;
-    let grid_width = columns as f32 * tile_width + (columns as f32 - 1.0).max(0.0) * gap;
+    let horizontal_gap = if focusing { strip_gap } else { gap };
+    let grid_width = columns as f32 * tile_width + (columns - 1) as f32 * horizontal_gap;
     let first_row = if focusing {
-        focus_top + focus_height + gap
+        focus_top + focus_height + strip_space
     } else {
         inset.max((height - grid_height) / 2.0)
     };
@@ -418,8 +421,8 @@ pub fn tiles(
             } else {
                 slot
             };
-            let x =
-                (width - grid_width) / 2.0 + (place % columns.max(1)) as f32 * (tile_width + gap);
+            let x = (width - grid_width) / 2.0
+                + (place % columns.max(1)) as f32 * (tile_width + horizontal_gap);
             let y = first_row + (place / columns.max(1)) as f32 * (tile_height + gap);
             whole(x, y, tile_width, tile_height)
         })
@@ -535,6 +538,27 @@ mod tests {
     }
 
     #[test]
+    fn focused_strip_fits_one_row_even_in_a_narrow_call() {
+        for size in [Size::new(524.0, 252.0), Size::new(1400.0, 760.0)] {
+            for count in [5, 10, 18] {
+                let (tiles, content) = tiles(count, Some(2), size, false, false);
+                assert!(content <= size.height + 0.5);
+                let mut right = 0.0;
+                for (i, tile) in tiles.iter().enumerate() {
+                    if i != 2 {
+                        assert_eq!(tile.y, tiles[0].y);
+                        assert!(tile.width > 0.0 && tile.x >= right);
+                        assert!(tile.y >= tiles[2].y + tiles[2].height);
+                        assert!(tile.y + tile.height <= size.height);
+                        right = tile.x + tile.width;
+                        assert!(right <= size.width);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn many_tiles_scroll_and_only_those_in_sight_are_made() {
         let stage = Size::new(900.0, 500.0);
         let (grid, content) = tiles(60, None, stage, false, false);
@@ -592,9 +616,27 @@ mod tests {
             sharing: true,
             hide_own_camera: false,
             hide_non_video: false,
+            separate_stream: None,
             disabled: None,
             out: &[],
         };
+        let split = Stage {
+            separate_stream: Some("ana"),
+            ..stage
+        };
+        let slots = split.slots();
+        assert_eq!(
+            slots
+                .iter()
+                .filter(|s| matches!(s, Slot::Person(_)))
+                .count(),
+            4
+        );
+        assert_eq!(
+            slots[split.slot(&Focus::Stream("ana".into())).unwrap()],
+            Slot::Stream(1)
+        );
+        assert_eq!(split.tile_of(Slot::Person(1)), Focus::Person("ana".into()));
         assert_eq!(stage.streams().collect::<Vec<_>>(), [2]);
         assert_eq!(
             stage.slots(),
@@ -636,6 +678,7 @@ mod tests {
             sharing: true,
             hide_own_camera: true,
             hide_non_video: true,
+            separate_stream: None,
             disabled: None,
             out: &[],
         };
@@ -662,6 +705,7 @@ mod tests {
             sharing: false,
             hide_own_camera: false,
             hide_non_video: false,
+            separate_stream: None,
             disabled: None,
             out: &[],
         };
@@ -715,6 +759,7 @@ mod tests {
             sharing: true,
             hide_own_camera: false,
             hide_non_video: false,
+            separate_stream: None,
             disabled: None,
             out: &[],
         };

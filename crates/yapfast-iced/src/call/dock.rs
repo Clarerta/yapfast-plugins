@@ -446,22 +446,16 @@ fn sharing_line<'a>(
     row![
         container(lead).width(LEAD).align_y(Alignment::Center),
         column![
-            container(
-                text(sharing.source_title.as_deref().unwrap_or(tr("Your screen")))
-                    .size(14)
-                    .font(BOLD)
-                    .color(theme.text)
-                    .wrapping(text::Wrapping::None),
-            )
+            elide(sharing.source_title.as_deref().unwrap_or(tr("Your screen")))
+                .size(14)
+                .font(BOLD)
+                .color(theme.text),
+            container(ctx.cover(
+                crate::privacy::Detail::DisplayNames,
+                elide(words).size(13).color(theme.muted),
+            ))
             .width(Length::Fill)
             .clip(true),
-            ctx.cover(
-                crate::privacy::Detail::DisplayNames,
-                text(words)
-                    .size(13)
-                    .color(theme.muted)
-                    .wrapping(text::Wrapping::None)
-            ),
         ]
         .width(Length::Fill),
         dock_icon(
