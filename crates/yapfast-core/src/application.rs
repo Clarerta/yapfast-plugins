@@ -2517,7 +2517,7 @@ pub enum Action {
         choice: usize,
     },
     /// Open the DM with someone, by Discord user id or Matrix ID, starting
-    /// one with a Discord friend or a Matrix user if there's none.
+    /// one with a Discord friend, server member or Matrix user if needed.
     MessagePerson(String),
     /// Send someone a message from their profile card, in their DM, which
     /// opens, or starts as [`Action::MessagePerson`] starts one.

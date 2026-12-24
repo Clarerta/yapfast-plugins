@@ -473,6 +473,35 @@ fn inviting_someone_sends_them_a_link_to_the_first_channel_by_position() {
 const LOUNGE: &str = "discord:10:12";
 
 #[test]
+fn message_from_voice_works_without_a_selected_server_channel() {
+    let mut app = staff();
+    app.state.discord_friends = Arc::default();
+    app.state.friends = Default::default();
+    app.state.selected = None;
+    assert!(app.voice_person_choices(LOUNGE, "4").contains(&Message));
+    assert!(app.state.dm_with("4").is_none());
+    assert!(app.dispatch(Action::MessagePerson("1".into())).is_empty());
+    assert!(app.dispatch(Action::MessagePerson("999".into())).is_empty());
+    assert!(matches!(
+        app.dispatch(Action::MessagePerson("4".into())).as_slice(),
+        [Effect::Backend(Command::StartDm { id, discord: true })] if id == "4"
+    ));
+}
+
+#[test]
+fn message_from_member_menu_works_before_the_member_list_loads() {
+    let mut app = staff();
+    app.state.members = None;
+    app.state.found_members = Default::default();
+    assert!(app.state.person("3").is_none());
+    assert!(app.person_choices("3").contains(&Message));
+    assert!(matches!(
+        app.dispatch(Action::MessagePerson("3".into())).as_slice(),
+        [Effect::Backend(Command::StartDm { id, discord: true })] if id == "3"
+    ));
+}
+
+#[test]
 fn the_compact_voice_menu_keeps_call_controls_and_permitted_moderation() {
     let app = staff();
     assert_eq!(

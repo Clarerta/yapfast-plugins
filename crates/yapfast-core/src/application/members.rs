@@ -155,6 +155,29 @@ impl Application {
         (self.state.discord_server_open() && self.is_member_place(place, user)).then_some(place)
     }
 
+    /// A server menu already identifies the recipient even while the member
+    /// list loads. A voice row may belong to a channel other than the open one.
+    pub(super) fn can_message_member(&self, user: &str) -> bool {
+        #[cfg(feature = "discord")]
+        {
+            !user.is_empty()
+                && user.bytes().all(|b| b.is_ascii_digit())
+                && self.state.discord_user.as_deref() != Some(user)
+                && !self.state.is_blocked(user)
+                && (self.member_place(user).is_some()
+                    || self.state.rooms.iter().any(|room| {
+                        room.voice
+                            && room.people.iter().any(|person| person.id == user)
+                            && self.is_member_place(&room.id, user)
+                    }))
+        }
+        #[cfg(not(feature = "discord"))]
+        {
+            let _ = user;
+            false
+        }
+    }
+
     /// Someone as the open Members of a server's settings lists them.
     #[cfg(feature = "discord")]
     pub(super) fn listed_member(

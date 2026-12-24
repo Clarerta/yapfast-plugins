@@ -717,7 +717,7 @@ impl Application {
             let room = room.id.clone();
             return self.dispatch(Action::Open(room));
         }
-        if !self.state.can_message(&user) {
+        if !self.state.can_message(&user) && !self.can_message_member(&user) {
             return vec![];
         }
         self.starting_dm = true;
