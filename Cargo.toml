@@ -1,7 +1,7 @@
 [package]
 name = "yapfast"
 default-run = "yapfast"
-version = "0.6.0-plugins.8"
+version = "0.6.0-plugins.9"
 edition = "2024"
 rust-version = "1.100"
 publish = false
@@ -129,7 +129,7 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphic
 # Keybinds' hook names keys as the window's winit does.
 winit = { version = "0.30.13", default-features = false, optional = true }
 # Toasts, through WinRT, in the version yapfast-core already builds.
-windows = { version = "0.62", features = ["Data_Xml_Dom", "UI_Notifications"], optional = true }
+windows = { version = "0.62", features = ["Data_Xml_Dom", "UI_Notifications", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"], optional = true }
 
 [dev-dependencies]
 yapfast-core = { path = "crates/yapfast-core", default-features = false, features = ["test-fixtures"] }

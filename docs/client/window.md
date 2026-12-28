@@ -155,6 +155,9 @@ clipboard worker.
   On Windows a red dot appears at the upper left of the chosen application
   icon for unread DMs and server mentions. It clears after the last one is
   read. Both window icon sizes carry the dot, including during calls.
+  Windows also draws a red overlay at the lower right of the taskbar button
+  so a pinned shortcut can show unread activity even with a fixed icon.
+  Yapfast restores the overlay when Explorer recreates the button.
   On Linux, Yapfast sends the unread total through the session bus
   using Unity LauncherEntry. KDE Plasma, Ubuntu Dock and other compatible
   panels draw the count on Yapfast's launcher and hide it when it reaches

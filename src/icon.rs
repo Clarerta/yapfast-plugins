@@ -320,6 +320,7 @@ impl Drop for NativeIcon {
 struct WindowIcons {
     normal: [NativeIcon; 2],
     unread: [NativeIcon; 2],
+    marked: std::cell::Cell<bool>,
 }
 
 #[cfg(windows)]
@@ -340,6 +341,80 @@ fn with_dot(artwork: &Artwork, size: u32) -> Option<Rgba> {
 
 #[cfg(windows)]
 const ICON_PROPERTY: windows_sys::core::PCWSTR = windows_sys::w!("YapfastWindowIcons");
+
+#[cfg(windows)]
+fn taskbar_created() -> u32 {
+    static MESSAGE: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *MESSAGE.get_or_init(|| {
+        // SAFETY: the string is static and nul-terminated.
+        unsafe {
+            windows_sys::Win32::UI::WindowsAndMessaging::RegisterWindowMessageW(windows_sys::w!(
+                "TaskbarButtonCreated"
+            ))
+        }
+    })
+}
+
+#[cfg(windows)]
+fn overlay_dot() -> Option<NativeIcon> {
+    let dot = rasterize(
+        br##"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32">
+          <circle cx="16" cy="16" r="15" fill="#202126"/>
+          <circle cx="16" cy="16" r="12" fill="#ff3447"/>
+        </svg>"##,
+        32,
+    )?;
+    NativeIcon::from_rgba(dot)
+}
+
+// A pinned taskbar button can keep the shortcut's icon despite WM_SETICON.
+#[cfg(windows)]
+fn overlay(
+    window: windows_sys::Win32::Foundation::HWND,
+    unread: bool,
+) -> windows::core::Result<()> {
+    use windows::Win32::{
+        Foundation::{HWND, RPC_E_CHANGED_MODE},
+        System::Com::{
+            CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
+            CoUninitialize,
+        },
+        UI::{
+            Shell::{ITaskbarList3, TaskbarList},
+            WindowsAndMessaging::HICON,
+        },
+    };
+    let dot = if unread {
+        Some(overlay_dot().ok_or_else(windows::core::Error::from_thread)?)
+    } else {
+        None
+    };
+    let icon = dot.as_ref().map_or(HICON::default(), |i| HICON(i.0));
+    // SAFETY: initialize COM on this window's thread. An existing apartment
+    // of another type is usable, but does not give us a reference to release.
+    unsafe {
+        let init = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        if init != RPC_E_CHANGED_MODE {
+            init.ok()?;
+        }
+        let result = (|| {
+            let bar: ITaskbarList3 = CoCreateInstance(&TaskbarList, None, CLSCTX_INPROC_SERVER)?;
+            bar.HrInit()?;
+            bar.SetOverlayIcon(HWND(window), icon, windows::core::w!("Yapfast"))
+        })();
+        if init.is_ok() {
+            CoUninitialize();
+        }
+        result
+    }
+}
+
+#[cfg(windows)]
+fn show_overlay(window: windows_sys::Win32::Foundation::HWND, unread: bool) {
+    if let Err(error) = overlay(window, unread) {
+        tracing::warn!(%error, "could not set Yapfast's taskbar notification");
+    }
+}
 
 /// Gives the running window its own icons at the Windows title bar and
 /// taskbar sizes. The window owns both pairs until they are replaced or it closes.
@@ -369,6 +444,15 @@ pub fn set_on(window: windows_sys::Win32::Foundation::HWND, artwork: &Artwork, u
         // SAFETY: the subclass runs on the window's thread. On destruction
         // its property owns the box installed by set_on.
         unsafe {
+            if message != 0 && message == taskbar_created() {
+                let marked = GetPropW(window, ICON_PROPERTY)
+                    .cast::<WindowIcons>()
+                    .as_ref()
+                    .is_some_and(|icons| icons.marked.get());
+                if marked {
+                    show_overlay(window, true);
+                }
+            }
             if message == WM_NCDESTROY {
                 RemoveWindowSubclass(window, Some(dispose), id);
                 let icons = RemovePropW(window, ICON_PROPERTY).cast::<WindowIcons>();
@@ -402,6 +486,7 @@ pub fn set_on(window: windows_sys::Win32::Foundation::HWND, artwork: &Artwork, u
     let icons = Box::into_raw(Box::new(WindowIcons {
         normal,
         unread: marked,
+        marked: std::cell::Cell::new(false),
     }));
     // SAFETY: the caller owns the live window on this thread. The subclass
     // releases its icon property on destruction. Only the previous box can
@@ -413,6 +498,9 @@ pub fn set_on(window: windows_sys::Win32::Foundation::HWND, artwork: &Artwork, u
         {
             drop(Box::from_raw(icons));
             return;
+        }
+        if let Some(old) = previous.as_ref() {
+            (*icons).marked.set(old.marked.get());
         }
         set_taskbar(window, unread);
         if !previous.is_null() {
@@ -434,6 +522,7 @@ pub fn set_taskbar(window: windows_sys::Win32::Foundation::HWND, unread: bool) {
     }) else {
         return;
     };
+    let changed = icons.marked.replace(unread) != unread;
     let pair = if unread { &icons.unread } else { &icons.normal };
     let [small, big] = pair.each_ref().map(|icon| icon.0 as isize);
     // Explorer may use the small icon for compact taskbar buttons.
@@ -441,6 +530,9 @@ pub fn set_taskbar(window: windows_sys::Win32::Foundation::HWND, unread: bool) {
     unsafe {
         SendMessageW(window, WM_SETICON, ICON_SMALL as usize, small);
         SendMessageW(window, WM_SETICON, ICON_BIG as usize, big);
+    }
+    if changed {
+        show_overlay(window, unread);
     }
 }
 
@@ -479,9 +571,16 @@ mod tests {
             let normal = handles();
             set_taskbar(window, true);
             let marked = handles();
+            let applied = overlay(window, true);
+            let created = taskbar_created();
+            SendMessageW(window, created, 0, 0);
             set_taskbar(window, false);
+            let cleared = overlay(window, false);
             let restored = handles();
             assert_ne!(DestroyWindow(window), 0);
+            assert_ne!(created, 0);
+            applied.expect("Windows should accept the taskbar overlay");
+            cleared.expect("Windows should clear the taskbar overlay");
             assert!(!normal.contains(&0) && !marked.contains(&0));
             assert_ne!(normal[0], marked[0]);
             assert_ne!(normal[1], marked[1]);
