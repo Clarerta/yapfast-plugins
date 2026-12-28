@@ -1471,8 +1471,8 @@ impl<'a> View<'a> {
                     container(self.home_tile())
                         .center_y(tiles.height + 2.0 * tiles.pad + self.label_height()),
                 ]
-                .extend(self.read_button())
                 .push(divider)
+                .extend(self.read_button())
                 .push(list)
                 .spacing(0)
                 .width(rail_width)
@@ -1480,9 +1480,8 @@ impl<'a> View<'a> {
             None => {
                 let line = container(bar(theme.outline, 32, 1)).center_x(rail_width);
                 let home = container(self.home_tile()).height(crate::header::HEIGHT - GAP);
-                column![home]
+                column![home, line]
                     .extend(self.read_button())
-                    .push(line)
                     .push(list)
                     .spacing(GAP)
                     .width(rail_width)
