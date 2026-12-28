@@ -233,9 +233,9 @@ pub trait Desktop: Send + Sync {
     ) -> Option<bool> {
         Some(false)
     }
-    /// Updates the notification count on the window's taskbar icon on Windows.
+    /// Updates the unread dot on the window's taskbar icon on Windows.
     #[cfg(windows)]
-    fn taskbar_unread(&self, _window: &dyn iced::window::Window, _unread: u8) {}
+    fn taskbar_unread(&self, _window: &dyn iced::window::Window, _unread: bool) {}
     /// Puts `window` above every other topmost window, without taking the
     /// focus or moving it: the voice overlay asks again every few seconds,
     /// as a game that makes itself topmost would bury it. Windows only.
@@ -297,7 +297,7 @@ pub trait Desktop: Send + Sync {
         _window: &dyn iced::window::Window,
         _root: &Path,
         _choice: &IconChoice,
-        _unread: u8,
+        _unread: bool,
     ) {
     }
     fn supports_desktop_icons(&self) -> bool {

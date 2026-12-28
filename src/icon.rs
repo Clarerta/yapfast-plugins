@@ -317,21 +317,41 @@ impl Drop for NativeIcon {
 }
 
 #[cfg(windows)]
-type WindowIcons = [NativeIcon; 2];
+struct WindowIcons {
+    normal: [NativeIcon; 2],
+    unread: [NativeIcon; 2],
+}
+
+#[cfg(windows)]
+fn with_dot(artwork: &Artwork, size: u32) -> Option<Rgba> {
+    let base = artwork.window(size)?;
+    let mut image = RgbaImage::from_raw(base.width, base.height, base.pixels)?;
+    let dot = rasterize(
+        br##"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">
+            <circle cx="13" cy="13" r="13" fill="#202126"/>
+            <circle cx="13" cy="13" r="10.5" fill="#ff3447"/>
+        </svg>"##,
+        size,
+    )?;
+    let dot = RgbaImage::from_raw(dot.width, dot.height, dot.pixels)?;
+    imageops::overlay(&mut image, &dot, 0, 0);
+    Some(rgba(image))
+}
+
 #[cfg(windows)]
 const ICON_PROPERTY: windows_sys::core::PCWSTR = windows_sys::w!("YapfastWindowIcons");
 
 /// Gives the running window its own icons at the Windows title bar and
-/// taskbar sizes. The window owns both until they are replaced or it closes.
+/// taskbar sizes. The window owns both pairs until they are replaced or it closes.
 #[cfg(windows)]
-pub fn set_on(window: windows_sys::Win32::Foundation::HWND, artwork: &Artwork, unread: u8) {
+pub fn set_on(window: windows_sys::Win32::Foundation::HWND, artwork: &Artwork, unread: bool) {
     use windows_sys::Win32::{
         Foundation::{HWND, LPARAM, LRESULT, WPARAM},
         UI::{
             Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
             WindowsAndMessaging::{
-                GetPropW, GetSystemMetrics, ICON_SMALL, RemovePropW, SM_CXICON, SM_CXSMICON,
-                SendMessageW, SetPropW, WM_NCDESTROY, WM_SETICON,
+                GetPropW, GetSystemMetrics, RemovePropW, SM_CXICON, SM_CXSMICON, SetPropW,
+                WM_NCDESTROY,
             },
         },
     };
@@ -362,9 +382,12 @@ pub fn set_on(window: windows_sys::Win32::Foundation::HWND, artwork: &Artwork, u
         }
     }
 
-    let load = |metric| {
+    let load = |metric, marked: bool| {
         // SAFETY: the metric has no pointer arguments and is a system icon size.
         let size = unsafe { GetSystemMetrics(metric) }.clamp(16, ICON_SIZE as i32);
+        if marked {
+            return NativeIcon::from_rgba(with_dot(artwork, size as u32)?);
+        }
         if matches!(artwork, Artwork::Default)
             && let Some(icon) = NativeIcon::from_resource(size)
         {
@@ -372,11 +395,14 @@ pub fn set_on(window: windows_sys::Win32::Foundation::HWND, artwork: &Artwork, u
         }
         NativeIcon::from_rgba(artwork.window(size as u32)?)
     };
-    let (Some(small), Some(big)) = (load(SM_CXSMICON), load(SM_CXICON)) else {
+    let pair = |marked| Some([load(SM_CXSMICON, marked)?, load(SM_CXICON, marked)?]);
+    let (Some(normal), Some(marked)) = (pair(false), pair(true)) else {
         return;
     };
-    let small_handle = small.0;
-    let icons = Box::into_raw(Box::new([small, big]));
+    let icons = Box::into_raw(Box::new(WindowIcons {
+        normal,
+        unread: marked,
+    }));
     // SAFETY: the caller owns the live window on this thread. The subclass
     // releases its icon property on destruction. Only the previous box can
     // be released after replacing the icons.
@@ -388,12 +414,6 @@ pub fn set_on(window: windows_sys::Win32::Foundation::HWND, artwork: &Artwork, u
             drop(Box::from_raw(icons));
             return;
         }
-        SendMessageW(
-            window,
-            WM_SETICON,
-            ICON_SMALL as usize,
-            small_handle as isize,
-        );
         set_taskbar(window, unread);
         if !previous.is_null() {
             drop(Box::from_raw(previous));
@@ -402,43 +422,98 @@ pub fn set_on(window: windows_sys::Win32::Foundation::HWND, artwork: &Artwork, u
 }
 
 #[cfg(windows)]
-pub fn set_taskbar(window: windows_sys::Win32::Foundation::HWND, unread: u8) {
-    use std::{mem::ManuallyDrop, sync::OnceLock};
+pub fn set_taskbar(window: windows_sys::Win32::Foundation::HWND, unread: bool) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetPropW, GetSystemMetrics, ICON_BIG, SM_CXICON, SendMessageW, WM_SETICON,
+        GetPropW, ICON_BIG, ICON_SMALL, SendMessageW, WM_SETICON,
     };
-
-    static BADGES: [OnceLock<isize>; 10] = [const { OnceLock::new() }; 10];
-    // SAFETY: calls for this window run on its owning thread. Its icon
-    // property, when present, is the box installed by set_on.
-    let base = unsafe {
+    // SAFETY: the window owns both pairs until replacement or WM_NCDESTROY.
+    let Some(icons) = (unsafe {
         GetPropW(window, ICON_PROPERTY)
             .cast::<WindowIcons>()
             .as_ref()
-    }
-    .map_or(0, |icons| icons[1].0 as isize);
-    let icon = if unread == 0 {
-        base
-    } else {
-        let badge = *BADGES[usize::from(unread.min(10) - 1)].get_or_init(|| {
-            // SAFETY: the metric has no pointer arguments.
-            let size = unsafe { GetSystemMetrics(SM_CXICON) }.clamp(16, ICON_SIZE as i32);
-            crate::tray::taskbar_badge(size as u32, unread)
-                .and_then(NativeIcon::from_rgba)
-                .map_or(0, |icon| ManuallyDrop::new(icon).0 as isize)
-        });
-        if badge == 0 { base } else { badge }
+    }) else {
+        return;
     };
-    if icon != 0 {
-        // SAFETY: the window is live and the icon is owned by its property
-        // or held in the process-lifetime badge cache.
-        unsafe { SendMessageW(window, WM_SETICON, ICON_BIG as usize, icon) };
+    let pair = if unread { &icons.unread } else { &icons.normal };
+    let [small, big] = pair.each_ref().map(|icon| icon.0 as isize);
+    // Explorer may use the small icon for compact taskbar buttons.
+    // SAFETY: both handles belong to this live window on its owning thread.
+    unsafe {
+        SendMessageW(window, WM_SETICON, ICON_SMALL as usize, small);
+        SendMessageW(window, WM_SETICON, ICON_BIG as usize, big);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn taskbar_dot_switches_both_native_sizes_and_restores_the_originals() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, ICON_BIG, ICON_SMALL, SendMessageW, WM_GETICON,
+        };
+        // SAFETY: this test owns a hidden static window on the current thread.
+        unsafe {
+            let window = CreateWindowExW(
+                0,
+                windows_sys::w!("STATIC"),
+                std::ptr::null(),
+                0,
+                0,
+                0,
+                64,
+                64,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+            );
+            assert!(!window.is_null());
+            let handles = || {
+                [ICON_SMALL, ICON_BIG]
+                    .map(|size| SendMessageW(window, WM_GETICON, size as usize, 0))
+            };
+            set_on(window, &Artwork::Default, false);
+            let normal = handles();
+            set_taskbar(window, true);
+            let marked = handles();
+            set_taskbar(window, false);
+            let restored = handles();
+            assert_ne!(DestroyWindow(window), 0);
+            assert!(!normal.contains(&0) && !marked.contains(&0));
+            assert_ne!(normal[0], marked[0]);
+            assert_ne!(normal[1], marked[1]);
+            assert_eq!(normal, restored);
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn taskbar_dot_preserves_artwork_outside_the_upper_left_corner() {
+        let custom = Artwork::Custom(RgbaImage::from_pixel(
+            64,
+            64,
+            image::Rgba([1, 200, 80, 255]),
+        ));
+        for artwork in [Artwork::Default, custom] {
+            for size in [16, 20, 24, 32, 48, 64] {
+                let plain = artwork.window(size).unwrap();
+                let marked = with_dot(&artwork, size).unwrap();
+                let center = size / 5;
+                let at = ((center * size + center) * 4) as usize;
+                assert_eq!(&marked.pixels[at..at + 4], &[255, 52, 71, 255]);
+                for (i, pixel) in marked.pixels.chunks_exact(4).enumerate() {
+                    let n = size as usize;
+                    if i % n >= n / 2 || i / n >= n / 2 {
+                        assert_eq!(pixel, &plain.pixels[i * 4..i * 4 + 4]);
+                    }
+                }
+                assert!(NativeIcon::from_rgba(marked).is_some());
+            }
+        }
+    }
 
     #[cfg(target_os = "linux")]
     #[test]

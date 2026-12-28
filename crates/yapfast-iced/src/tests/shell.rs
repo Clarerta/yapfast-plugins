@@ -276,6 +276,40 @@ fn the_tray_shows_the_dot_for_a_mention_or_an_unread_dm_not_a_channel() {
     assert!(last(&shown), "so is an unread DM");
 }
 
+#[cfg(windows)]
+#[test]
+fn taskbar_dot_tracks_dms_and_mentions_until_both_are_read_without_a_tray() {
+    let (mut app, _folder) = preview();
+    let id = window::Id::unique();
+    app.shell.window = Some(id);
+    app.shell.tray = None;
+    app.shell.minimized = true;
+    app.shell.taskbar_unread = Some((id, false));
+    let marked = |app: &App| app.shell.taskbar_unread == Some((id, true));
+    change(&mut app, |state| {
+        for room in state.rooms.iter_mut().map(Arc::make_mut) {
+            room.unread = 0;
+            room.mentions = 0;
+            room.muted = true;
+        }
+    });
+    unread(&mut app, "games", 0);
+    assert!(!marked(&app));
+    unread(&mut app, "games", 1);
+    assert!(marked(&app));
+    unread(&mut app, "riley", 0);
+    unread(&mut app, "games", 0);
+    assert!(marked(&app));
+    change(&mut app, |state| {
+        for room in state.rooms.iter_mut().map(Arc::make_mut) {
+            if room.direct {
+                room.unread = 0;
+            }
+        }
+    });
+    assert!(!marked(&app));
+}
+
 #[test]
 fn a_notification_click_opens_its_conversation_over_settings() {
     let (mut app, _folder) = preview();

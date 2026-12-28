@@ -245,7 +245,7 @@ impl yapfast_iced::Desktop for Shell {
     }
 
     #[cfg(windows)]
-    fn taskbar_unread(&self, window: &dyn yapfast_iced::Window, unread: u8) {
+    fn taskbar_unread(&self, window: &dyn yapfast_iced::Window, unread: bool) {
         if let Some(hwnd) = win32(window) {
             crate::icon::set_taskbar(hwnd, unread);
         }
@@ -383,7 +383,7 @@ impl yapfast_iced::Desktop for Shell {
         window: &dyn yapfast_iced::Window,
         root: &Path,
         choice: &IconChoice,
-        unread: u8,
+        unread: bool,
     ) {
         if let Some(window) = win32(window) {
             crate::icon::set_on(

@@ -50,7 +50,7 @@ pub struct Shell {
     /// The window, while open.
     pub window: Option<window::Id>,
     #[cfg(windows)]
-    pub(crate) taskbar_unread: Option<(window::Id, u8)>,
+    pub(crate) taskbar_unread: Option<(window::Id, bool)>,
     /// Room list revision and the count sent to the Linux launcher.
     #[cfg(target_os = "linux")]
     pub(crate) launcher_unread: Option<(u64, i64)>,
@@ -821,7 +821,7 @@ impl App {
             && let Some(id) = self.shell.window
         {
             #[cfg(windows)]
-            return self.set_native_window_icon(id, self.desktop_unread(10) as u8);
+            return self.set_native_window_icon(id, self.windows_unread().1);
             #[cfg(not(windows))]
             if let Some(icon) = self.window_icon() {
                 return window::set_icon(id, icon);
@@ -831,7 +831,7 @@ impl App {
     }
 
     #[cfg(windows)]
-    fn set_native_window_icon(&self, id: window::Id, unread: u8) -> Task<Message> {
+    fn set_native_window_icon(&self, id: window::Id, unread: bool) -> Task<Message> {
         let root = self.client.root().to_owned();
         let choice = self
             .layout
@@ -851,7 +851,7 @@ impl App {
         // and no unread mark.
         if crate::call::popout::find(self, id).is_some() {
             #[cfg(windows)]
-            return self.set_native_window_icon(id, 0);
+            return self.set_native_window_icon(id, false);
             #[cfg(not(windows))]
             return Task::none();
         }
@@ -862,7 +862,7 @@ impl App {
         self.focus_changed(true);
         #[cfg(windows)]
         {
-            self.shell.taskbar_unread = Some((id, self.desktop_unread(10) as u8));
+            self.shell.taskbar_unread = Some((id, self.windows_unread().1));
         }
         let token = self.shell.token.take();
         let mut tasks = vec![
@@ -872,7 +872,7 @@ impl App {
             self.ask_blur(id, true),
         ];
         #[cfg(windows)]
-        tasks.push(self.set_native_window_icon(id, self.desktop_unread(10) as u8));
+        tasks.push(self.set_native_window_icon(id, self.windows_unread().1));
         let maximize = self.shell.maximized.then(|| window::maximize(id, true));
         let scales = Task::batch([
             window::scale_factor(id).map(move |scale| Message::Shell(Event::Scaled(id, scale))),
@@ -1039,6 +1039,19 @@ impl App {
         iced::exit()
     }
 
+    #[cfg(windows)]
+    fn windows_unread(&self) -> (bool, bool) {
+        let mut taskbar = false;
+        for room in &self.client.state().rooms {
+            if room.mentions > 0 || (room.direct && room.unread > 0 && !room.muted) {
+                return (true, true);
+            }
+            // Muted DMs still mark the taskbar without changing tray alerts.
+            taskbar |= room.direct && room.unread > 0;
+        }
+        (false, taskbar)
+    }
+
     /// Discord already counts DM messages as mentions. Fall back to the
     /// unread state for unmuted DMs when there is no count.
     fn desktop_unread(&self, limit: u64) -> u64 {
@@ -1077,15 +1090,11 @@ impl App {
     /// link waiting for Discord.
     pub fn shell_sync(&mut self) -> Task<Message> {
         #[cfg(target_os = "linux")]
-        let unread = self.sync_launcher_unread();
-        #[cfg(not(target_os = "linux"))]
-        let unread = if cfg!(windows) {
-            self.desktop_unread(10)
-        } else if self.shell.tray.is_some() {
-            self.desktop_unread(1)
-        } else {
-            0
-        };
+        let unread = self.sync_launcher_unread() > 0;
+        #[cfg(windows)]
+        let (unread, taskbar) = self.windows_unread();
+        #[cfg(not(any(windows, target_os = "linux")))]
+        let unread = self.shell.tray.is_some() && self.desktop_unread(1) > 0;
         let mut tasks = Vec::new();
         if let Some(tray) = &self.shell.tray {
             let voice = &self.client.state().voice;
@@ -1105,19 +1114,17 @@ impl App {
                 self.shell.tray_voice = current;
                 self.shell.tray_voice_until = None;
             }
-            tray.show(unread > 0, voice.active(), self.shell.tray_voice);
+            tray.show(unread, voice.active(), self.shell.tray_voice);
         }
-        #[cfg(windows)]
-        let unread = unread as u8;
         #[cfg(windows)]
         if let Some((id, shown)) = self.shell.taskbar_unread
             && self.shell.window == Some(id)
-            && shown != unread
+            && shown != taskbar
         {
-            self.shell.taskbar_unread = Some((id, unread));
+            self.shell.taskbar_unread = Some((id, taskbar));
             tasks.push(
                 window::run(id, move |window| {
-                    desktop::desktop().taskbar_unread(window, unread);
+                    desktop::desktop().taskbar_unread(window, taskbar);
                 })
                 .discard(),
             );
