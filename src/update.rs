@@ -720,6 +720,30 @@ mod tests {
 }
 
 #[test]
+fn tray_offers_plugins_seven_to_six_without_nightlies() {
+    let releases = parse_releases(
+        br#"[{"tag_name":"v0.6.0-plugins.6"},
+             {"tag_name":"v0.6.0-plugins.8","draft":true},
+             {"tag_name":"v0.6.0-plugins.7","assets":[
+                {"name":"yapfast.exe","browser_download_url":"https://example.org/yapfast.exe"},
+                {"name":"SHA256SUMS.txt","browser_download_url":"https://example.org/sums"},
+                {"name":"SHA256SUMS.txt.minisig","browser_download_url":"https://example.org/sig"}
+             ]}]"#,
+    )
+    .unwrap();
+    let current = Version::parse("0.6.0-plugins.6").unwrap();
+    let Outcome::Available(next) = decide(&releases, &current, Channel::Prerelease, false, None)
+    else {
+        panic!("missing portable update");
+    };
+    assert_eq!(next.tag, "v0.6.0-plugins.7");
+    assert!(matches!(
+        decide(&releases, &next.version, Channel::Prerelease, false, None),
+        Outcome::UpToDate
+    ));
+}
+
+#[test]
 fn plugins_upgrade_paths() {
     let old = Version::parse("v0.5.1-plugins.12").unwrap();
     let nightly = Version::parse("v0.6.0-nightly.20261222.32.plugins.1").unwrap();
